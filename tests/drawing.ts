@@ -26,9 +26,17 @@ try {
   const a = await browser.newPage();
   const b = await browser.newPage({viewport:{width:390,height:844}});
   await Promise.all([join(a),join(b)]);
+  await a.click("#mute");
+  assert.equal(await a.getAttribute("#mute","aria-pressed"),"true");
+  await a.click("#mute");
+  assert.equal(await a.getAttribute("#mute","aria-pressed"),"false");
+  await a.click(".play");
+  await a.mouse.move(50,60);
   await a.waitForFunction(() => Number(getComputedStyle(document.querySelector("footer")!).opacity) < 0.3);
   await a.mouse.move(100,100);
   await a.waitForFunction(() => getComputedStyle(document.querySelector("footer")!).opacity === "1");
+  await a.click(".play");
+  await a.waitForSelector("#status:has-text('Paused')");
   await a.click("#draw");
   const rect = (await a.locator("#ink").boundingBox())!;
   const x = rect.x + rect.width/2, y = rect.y + rect.height/2;
@@ -44,8 +52,10 @@ try {
   await line();
   await painted(b,true);
   await painted(b,false);
+  await a.click("#more");
   await a.fill("#display-name","Sky Blue");
   await a.press("#display-name","Enter");
+  await a.keyboard.press("Escape");
   await b.waitForFunction(()=>document.querySelector("#presence")?.getAttribute("title")?.includes("Sky Blue"));
   await a.fill("#ink-color","#ef1234");
   await a.click("#keep");
@@ -81,6 +91,7 @@ try {
   await a.click('[data-id="1"] [data-action="play_entry"]');
   await b.waitForSelector("#status:has-text('Test clip 1 · Playing')");
   await b.waitForFunction(()=>document.querySelector("video")!.currentTime > .3);
+  await b.mouse.click(15,15);
   await b.keyboard.press("Space");
   await a.waitForSelector("#status:has-text('Paused')");
   const position = async () => Number(await a.inputValue("#seek")) / 1000;

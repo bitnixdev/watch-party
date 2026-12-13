@@ -100,6 +100,7 @@ try {
   await Promise.all(pages.map(p => at(p,3,true)));
   await seek(a,59000);
   await Promise.all(pages.map(p => at(p,2,true)));
+  await b.click("#more");
   await b.click("#leave");
   await a.waitForFunction(() => document.querySelector("#presence")!.textContent!.includes("1 watching"));
   await seek(a,25000);
@@ -121,7 +122,6 @@ try {
         return {
           status:document.querySelector("#status")?.textContent,
           notice:document.querySelector("#notice")?.textContent,
-          pending:document.querySelector("#pending")?.textContent,
           position:v.currentTime, ready:v.readyState, paused:v.paused, seeking:v.seeking,
           buffered:Array.from({length:v.buffered.length},(_,i)=>[v.buffered.start(i),v.buffered.end(i)])
         };

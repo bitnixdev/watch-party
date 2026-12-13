@@ -86,7 +86,7 @@ document.addEventListener("keydown", e => {
     queueToggle.focus();
   }
 });
-type Intent = { op: string; data: string; label: string; link?: string; lastSent: number };
+type Intent = { op: string; data: string; playback?: {entry: Room["entry"]; sent:boolean; desired:boolean}; link?: string; lastSent: number };
 const pending = new Map<string, Intent>();
 video.muted = true;
 video.preservesPitch = true;
@@ -114,8 +114,11 @@ function command(action: string, args: { source?:string; forward?:boolean; id?:n
   notice.textContent = "";
   const op = crypto.randomUUID();
   const data = JSON.stringify({ type:"command", op, entry:room.entry, generation:room.generation, action, ...args });
-  const label = action === "seek" ? "seek to " + stamp(args.position!) : action;
-  const intent: Intent = { op, data, label, lastSent:0 };
+  const intent: Intent = { op, data, lastSent:0 };
+  if (action === "play" || action === "pause") {
+    const sent = action === "play";
+    intent.playback = {entry:room.entry,sent,desired:sent};
+  }
   pending.set(key, intent);
   transmit(intent);
   render();
@@ -162,6 +165,13 @@ function connect() {
           if (intent.op === msg.op) {
             link = intent.link;
             pending.delete(key);
+            // The server sends the authoritative snapshot before its ack.
+            // Coalesce any intervening toggles into at most one follow-up.
+            const toggle = intent.playback;
+            if (msg.ok && joined && toggle && toggle.entry === state?.room.entry &&
+                toggle.sent !== toggle.desired && toggle.desired !== state.room.playing)
+              command(toggle.desired ? "play" : "pause");
+            break;
           }
         }
         render();
@@ -346,9 +356,19 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden && matchMedia("(pointer: coarse)").matches) suspend();
   else restore();
 });
-leave.onclick = () => exitPlayback();
+leave.onclick = () => {
+  el("#settings").hidePopover();
+  exitPlayback();
+};
 play.onclick = () => {
-  if (joined) return command(state?.room.playing ? "pause" : "play");
+  if (joined) {
+    const toggle = pending.get("transport")?.playback;
+    if (toggle) {
+      toggle.desired = !toggle.desired;
+      render();
+    } else command(state?.room.playing ? "pause" : "play");
+    return;
+  }
   stopped = false;
   notice.textContent = "";
   startWatching();
@@ -368,12 +388,26 @@ document.addEventListener("keydown", e => {
 skip.onclick = () => command("skip");
 add.onclick = () => command("add");
 resume.onclick = () => command("continue", { barrier:state?.barrier });
+const volume = el<HTMLInputElement>("#volume");
+let lastVolume = 1;
 mute.onclick = () => {
-  video.muted = !video.muted;
+  if (!video.volume) {
+    video.volume = lastVolume;
+    video.muted = false;
+  } else video.muted = !video.muted;
+  updateMute();
+};
+volume.oninput = () => {
+  video.volume = volume.valueAsNumber;
+  video.muted = !video.volume;
+  updateMute();
 };
 function updateMute() {
-  mute.ariaPressed = String(video.muted);
-  mute.textContent = video.muted ? "Unmute" : "Mute";
+  const audible = !video.muted && video.volume > 0;
+  if (video.volume) lastVolume = video.volume;
+  mute.ariaPressed = String(audible);
+  mute.title = audible ? "Sound on" : "Sound off";
+  volume.valueAsNumber = audible ? video.volume : 0;
 }
 video.onvolumechange = updateMute;
 updateMute();
@@ -534,6 +568,9 @@ function stamp(ms: number) {
   return Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2,"0");
 }
 
+// Don't replace controls or announce buffering during an ordinary clock sync.
+let waitingTimer: ReturnType<typeof setTimeout> | undefined;
+let showWaiting = false;
 function render() {
   const room = state?.room;
   const empty = !room?.entry;
@@ -548,19 +585,27 @@ function render() {
   el("#audio").hidden = !joined || empty || preparing || quality.value !== "audio";
   quality.disabled = !state;
   play.hidden = !joined && !stopped;
-  el("#pending").textContent = pending.size
-    ? (state ? "Confirming " : "Reconnecting to confirm ") + [...pending.values()].map(x=>x.label).join(", ") + "…"
-    : "";
-  play.disabled = empty || (joined ? !active : !delivery.available) || pending.has("transport");
-  seek.disabled = !joined || play.disabled || preparing || !delivery.available;
-  skip.disabled = empty || pending.has("transport");
-  resume.disabled = pending.has("transport");
-  play.ariaPressed = String(joined && !!room?.playing);
-  play.textContent = !joined ? "Play" : room?.playing ? "Pause" : room?.position === duration ? "Replay" : "Play";
-  mute.hidden = leave.hidden = !joined;
+  const transport = pending.get("transport");
+  const toggle = transport?.playback;
+  const playing = joined && (toggle && toggle.entry === room?.entry ? toggle.desired : !!room?.playing);
+  play.disabled = empty || (joined ? !active : !delivery.available) || (!!transport && !toggle);
+  seek.disabled = !joined || play.disabled || !!transport || preparing || !delivery.available;
+  skip.disabled = empty || !!transport;
+  skip.classList.toggle("busy", !empty && !!transport);
+  resume.disabled = !!transport;
+  play.ariaPressed = String(playing);
+  play.title = playing ? "Pause (Space)" : "Play (Space)";
+  volume.hidden = mute.hidden = leave.hidden = !joined;
   add.disabled = button("#enqueue").disabled = button("#library").disabled = button("#recent").disabled = !state || pending.has("add");
   if (!state && picker.open) picker.close();
-  resume.hidden = !active || !state?.room.playing || state.anchor !== null || state.waiting.includes(viewer);
+  if (!playing || !state?.room.playing || state.anchor !== null || !state.waiting.length) {
+    clearTimeout(waitingTimer);
+    waitingTimer = undefined;
+    showWaiting = false;
+  } else if (!waitingTimer) {
+    waitingTimer = setTimeout(() => { showWaiting = true; render(); }, 900);
+  }
+  resume.hidden = !showWaiting || !active || !!state?.waiting.includes(viewer);
   displayName.placeholder = joined ? "Viewer " + viewer : "Your name";
   const presence = el("#presence");
   presence.textContent = state ? state.active.length + " watching" : "Connecting…";
@@ -584,7 +629,8 @@ function render() {
     return;
   }
   const waiting = state.waiting.map(id => id === viewer ? "you" : state!.names[id] || "viewer " + id).join(", ");
-  const mode = !room.playing ? "Paused" : state.anchor === null ? "Waiting for " + waiting : "Playing";
+  const mode = !(joined ? playing : room.playing) ? "Paused" :
+    showWaiting ? "Waiting for " + waiting : "Playing";
   status.textContent = !room.entry ? "Playlist empty" : (room.current?.title ?? "Test clip " + room.entry) + " · " + (preparing ? current()?.stage : mode);
 }
 
@@ -592,19 +638,23 @@ for (const event of ["waiting","canplay","seeked","playing","pause","ended","loa
   video.addEventListener(event, () => { sync(); report(); });
 }
 video.onerror = () => { if (joined) exitPlayback("Could not load the clip. Press Play to retry."); };
-// Dim idle playback controls without disabling keyboard or touch interaction.
+// Capture activity even when a canvas, native control or dialog consumes it.
+// Only moving video can dim. A paused or stalled player must remain usable.
 let idle: ReturnType<typeof setTimeout>;
 function reveal() {
   document.body.classList.remove("idle");
   clearTimeout(idle);
   idle = setTimeout(() => {
-    if (joined && !video.hidden) document.body.classList.add("idle");
+    if (joined && !video.hidden && !video.paused && video.readyState >= 3 && !scrub)
+      document.body.classList.add("idle");
   }, 3200);
 }
-for (const event of ["pointermove", "pointerdown", "keydown", "focusin"])
-  document.addEventListener(event, reveal);
-video.addEventListener("playing", reveal);
-video.addEventListener("pause", reveal);
+for (const event of ["pointermove","pointerdown","pointerup","touchstart","keydown","focusin","wheel","visibilitychange"])
+  document.addEventListener(event, reveal, {capture:true,passive:true});
+window.addEventListener("focus",reveal);
+window.addEventListener("pageshow",reveal);
+for (const event of ["playing","pause","ended","waiting","error","emptied"])
+  video.addEventListener(event,reveal);
 setInterval(sync, 80);
 setInterval(report, 750);
 setInterval(ping, 2000);

@@ -84,7 +84,13 @@ try {
   await slow.setViewportSize({width:844,height:390});
   await fast.setViewportSize({width:768,height:1024});
   for (const page of [fast,slow]) {
-    assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+    assert(await page.evaluate(()=>{
+      const video=document.querySelector("video")!.getBoundingClientRect();
+      const footer=document.querySelector("footer")!.getBoundingClientRect();
+      const bar=document.querySelector(".bar")!;
+      return document.body.scrollWidth<=innerWidth && video.bottom<=footer.top &&
+        bar.scrollWidth<=bar.clientWidth && footer.height<=100;
+    }));
   }
   await Bun.sleep(1800);
   const positions=await Promise.all([slow,fast].map(p=>p.locator("video").evaluate(v=>(v as HTMLVideoElement).currentTime)));

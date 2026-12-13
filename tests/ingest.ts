@@ -83,6 +83,7 @@ try {
   await page.keyboard.press("Escape");
   assert(await page.locator("#picker").isHidden());
   assert(await page.locator("#playlist").isVisible());
+  await page.click("#more");
   await page.click("#leave");
   await page.locator('[aria-label="Remove Motion"]').first().click();
   await page.locator('[aria-label="Remove Motion"]').first().click();

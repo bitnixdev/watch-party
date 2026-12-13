@@ -18,11 +18,11 @@ From a checkout, use `nix run . -- demo`. The first build generates a timestampe
 2. In one window, choose a data limit, then click **Play**. Audio starts muted.
 3. Join from the other window a few seconds later. Compare the timecodes, seek in either window, or change quality in just one.
 
-The room always uses the full-viewport player. Toggle the **Playlist** pane from the bottom controls, or press Escape to hide it. The controls dim when idle and return on pointer, touch or keyboard activity.
+The timeline and controls sit below the video, never on top of it. Use the speaker to toggle sound, or adjust the volume slider on desktop. Toggle the **Playlist** pane from the bottom controls, or press Escape to hide it. Controls dim only during playback and wake on pointer, touch or keyboard activity.
 
 Press **Space** to play or pause. **,** and **.** pause the room and step backward or forward by roughly one frame (using the average rate for variable-rate video). Select a playlist item before joining, or use **Play** on any item after joining to start it for everyone without reordering. Scrubbing shows thumbnails automatically when available in video mode.
 
-Edit your display name next to the viewer count. Your browser remembers it and your ink color. Turn on **Draw** to share a colored cursor over the video. Drag with a mouse, pen or finger to draw. Marks fade after about two seconds unless **Keep ink** is on when you draw. Kept lines survive reconnects and late joins, not a clip change or server restart. The room keeps the latest 4,096 line segments in memory. **Clear mine** removes just your own ink. **Clear all** erases everyone's marks.
+Open **Viewer settings** (•••) to edit your name, see data usage, or leave playback. Your browser remembers it and your ink color. Turn on **Draw** to share a colored cursor over the video. Drag with a mouse, pen or finger to draw. Marks fade after about two seconds unless **Keep ink** is on when you draw. Kept lines survive reconnects and late joins, not a clip change or server restart. The room keeps the latest 4,096 line segments in memory. **Clear mine** removes just your own ink. **Clear all** erases everyone's marks.
 
 The last viewer leaving pauses the room. Restarting from the same directory restores the queue and position paused. State and cached media live in `.watch-party/`.
 

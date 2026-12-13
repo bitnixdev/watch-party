@@ -213,22 +213,42 @@ struct Body {
 }
 
 #[derive(Element)]
+#[el(path)]
+struct Glyph {
+    #[attr(d)]
+    data: &'static str,
+}
+impl Glyph {
+    fn new(data: &'static str) -> Self {
+        Self { data }
+    }
+}
+
+#[derive(Element)]
+#[el(svg, viewBox = "0 0 24 24", width = 22, height = 22, fill = "none", stroke = "currentColor", stroke-width = 2, stroke-linecap = "round", stroke-linejoin = "round", bluth::attr::custom("aria-hidden","true"))]
+struct Icon {
+    #[el]
+    resting: Glyph,
+    #[el]
+    pressed: Option<Glyph>,
+}
+fn icon(path: &'static str) -> Icon {
+    Icon {
+        resting: Glyph::new(path),
+        pressed: None,
+    }
+}
+
+#[derive(Element)]
 struct Tools {
     #[el(
         button,
         id = "draw",
-        bluth::attr::custom("aria-pressed", "false"),
-        title = "Share your cursor and draw on the video"
+        title = "Draw",
+        bluth::attr::custom("aria-label", "Draw"),
+        bluth::attr::custom("aria-pressed", "false")
     )]
-    draw: &'static str,
-    #[el(
-        button,
-        id = "keep",
-        bluth::attr::custom("aria-pressed", "false"),
-        title = "Keep new drawings until cleared or the clip changes",
-        hidden = true
-    )]
-    keep: &'static str,
+    draw: Icon,
     #[el(
         input,
         type = "color",
@@ -238,6 +258,14 @@ struct Tools {
         hidden = true
     )]
     color: (),
+    #[el(
+        button,
+        id = "keep",
+        title = "Keep ink",
+        bluth::attr::custom("aria-pressed", "false"),
+        hidden = true
+    )]
+    keep: &'static str,
     #[el(button, id = "clear-mine", hidden = true)]
     mine: &'static str,
     #[el(button, id = "clear", hidden = true)]
@@ -245,12 +273,20 @@ struct Tools {
     #[el(
         button,
         id = "toggle-queue",
+        title = "Playlist",
+        bluth::attr::custom("aria-label", "Playlist"),
         bluth::attr::custom("aria-controls", "playlist"),
         bluth::attr::custom("aria-expanded", "false")
     )]
-    queue: &'static str,
-    #[el(button, id = "logout", hidden = true)]
-    logout: &'static str,
+    queue: Icon,
+    #[el(
+        button,
+        id = "more",
+        title = "Viewer settings",
+        bluth::attr::custom("aria-label", "Viewer settings"),
+        bluth::attr::custom("popovertarget", "settings")
+    )]
+    more: Icon,
 }
 
 #[derive(Element)]
@@ -273,8 +309,6 @@ struct Player {
 
 #[derive(Element)]
 struct Transport {
-    #[el(div, class = "row")]
-    status: Status,
     #[el(
         input,
         id = "seek",
@@ -287,16 +321,66 @@ struct Transport {
     seek: (),
     #[el(div, id = "preview", hidden = true)]
     preview: (),
-    #[el(div, class = "row controls")]
-    controls: Controls,
-    #[el(p, id = "pending", role = "status")]
-    pending: (),
-    #[el(div, id = "limit")]
-    limit: Limit,
-    #[el(div, id = "tools")]
-    tools: Tools,
+    #[el(time, id = "time")]
+    time: (),
+    #[el(div, class = "bar")]
+    bar: Bar,
+    #[el(div, id = "settings", bluth::attr::custom("popover", "auto"))]
+    settings: Settings,
+}
+
+#[derive(Element)]
+struct Bar {
+    #[el(
+        button,
+        class = "play",
+        title = "Play (Space)",
+        bluth::attr::custom("aria-label", "Play"),
+        bluth::attr::custom("aria-pressed", "false"),
+        disabled = true
+    )]
+    play: Icon,
+    #[el(
+        button,
+        id = "skip",
+        title = "Next video",
+        bluth::attr::custom("aria-label", "Next video")
+    )]
+    skip: Icon,
+    #[el(
+        button,
+        id = "mute",
+        title = "Sound",
+        bluth::attr::custom("aria-label", "Sound"),
+        bluth::attr::custom("aria-pressed", "false")
+    )]
+    sound: Icon,
+    #[el(
+        input,
+        type = "range",
+        id = "volume",
+        min = "0",
+        max = "1",
+        step = "0.01",
+        value = "1",
+        bluth::attr::custom("aria-label", "Volume")
+    )]
+    volume: (),
+    #[el(strong, id = "status", role = "status")]
+    status: &'static str,
     #[el(p, id = "notice", role = "alert")]
     notice: (),
+    #[el(
+        button,
+        id = "continue",
+        title = "Continue without waiting",
+        hidden = true
+    )]
+    resume: &'static str,
+    #[el(div, id = "limit")]
+    limit: Limit,
+    #[el]
+    tools: Tools,
 }
 
 #[derive(Element)]
@@ -324,10 +408,6 @@ struct Limit {
     label: &'static str,
     #[el(select, id = "quality")]
     quality: Vec<Quality>,
-    #[el(p, id = "estimate")]
-    cost: (),
-    #[el(p, id = "usage")]
-    usage: (),
 }
 
 #[derive(Element)]
@@ -340,9 +420,9 @@ struct Quality {
 }
 
 #[derive(Element)]
-struct Status {
-    #[el(strong, id = "status", role = "status")]
-    status: &'static str,
+struct Settings {
+    #[el(label, for = "display-name")]
+    label: &'static str,
     #[el(
         input,
         id = "display-name",
@@ -358,25 +438,14 @@ struct Status {
     name: (),
     #[el(span, id = "presence")]
     presence: &'static str,
-    #[el(time, id = "time")]
-    time: (),
-}
-
-#[derive(Element)]
-struct Controls {
-    #[el]
-    play: Button,
-    #[el(button, id = "skip")]
-    skip: &'static str,
-    #[el(button, id = "mute")]
-    #[default("Unmute")]
-    mute: &'static str,
-    #[el(button, id = "leave")]
-    #[default("Leave playback")]
+    #[el(p, id = "estimate")]
+    estimate: (),
+    #[el(p, id = "usage")]
+    usage: (),
+    #[el(button, id = "leave", hidden = true)]
     leave: &'static str,
-    #[el(button, id = "continue")]
-    #[default("Continue without waiting")]
-    resume: &'static str,
+    #[el(button, id = "logout", hidden = true)]
+    logout: &'static str,
 }
 
 #[derive(Element)]
@@ -511,13 +580,6 @@ pub async fn invite() -> impl IntoResponse {
 }
 
 pub async fn page() -> impl IntoResponse {
-    let controls = Controls::new(
-        Button {
-            title: Some("Space to play or pause · , and . to step"),
-            ..button("play", "Play")
-        },
-        "Skip",
-    );
     let player = Player {
         stage: Stage {
             video: (),
@@ -526,40 +588,63 @@ pub async fn page() -> impl IntoResponse {
         },
         prompt: "Connecting…",
         footer: Transport {
-            status: Status::new("Connecting…", "Connecting…"),
-            controls,
             seek: (),
             preview: (),
-            pending: (),
-            limit: Limit {
-                label: "Data limit",
-                quality: [
-                    ("", "Choose data limit…"),
-                    ("audio", "Audio only"),
-                    ("144", "Extreme saver · 144p"),
-                    ("240", "Data saver · 240p"),
-                    ("360", "Low · 360p"),
-                    ("480", "Standard · 480p"),
-                    ("720", "HD · 720p"),
-                    ("1080", "Full HD · 1080p"),
-                    ("auto", "Auto · no limit"),
-                ]
-                .into_iter()
-                .map(|(id, label)| Quality { id, label })
-                .collect(),
-                cost: (),
-                usage: (),
+            time: (),
+            bar: Bar {
+                play: Icon {
+                    resting: Glyph::new("M6 4L20 12 6 20Z"),
+                    pressed: Some(Glyph::new("M6 4H9V20H6ZM15 4H18V20H15Z")),
+                },
+                skip: icon("M5 5L16 12 5 19ZM19 5V19"),
+                sound: Icon {
+                    resting: Glyph::new("M3 9H7L12 5V19L7 15H3ZM16 10L21 15M16 15L21 10"),
+                    pressed: Some(Glyph::new(
+                        "M3 9H7L12 5V19L7 15H3ZM16 9Q19 12 16 15M19 6Q25 12 19 18",
+                    )),
+                },
+                volume: (),
+                status: "Connecting…",
+                notice: (),
+                resume: "Continue",
+                limit: Limit {
+                    label: "Data limit",
+                    quality: [
+                        ("", "Choose data limit…"),
+                        ("audio", "Audio"),
+                        ("144", "144p"),
+                        ("240", "240p"),
+                        ("360", "360p"),
+                        ("480", "480p"),
+                        ("720", "720p"),
+                        ("1080", "1080p"),
+                        ("auto", "Auto · no limit"),
+                    ]
+                    .into_iter()
+                    .map(|(id, label)| Quality { id, label })
+                    .collect(),
+                },
+                tools: Tools {
+                    draw: icon("M4 16L16 4Q18 2 20 4T20 8L8 20L3 21ZM14 6L18 10"),
+                    color: (),
+                    keep: "Keep ink",
+                    mine: "Clear mine",
+                    clear: "Clear all",
+                    queue: icon("M3 5H21M3 12H11M3 19H11M16 10L22 15L16 20Z"),
+                    more: icon(
+                        "M5 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0M13 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0M21 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0",
+                    ),
+                },
             },
-            tools: Tools {
-                draw: "Draw",
-                keep: "Keep ink",
-                color: (),
-                mine: "Clear mine",
-                clear: "Clear all",
-                queue: "Playlist",
+            settings: Settings {
+                label: "Display name",
+                name: (),
+                presence: "Connecting…",
+                estimate: (),
+                usage: (),
+                leave: "Leave playback",
                 logout: "Sign out",
             },
-            notice: (),
         },
     };
     let queue = Queue {

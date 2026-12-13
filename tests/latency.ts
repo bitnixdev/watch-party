@@ -42,7 +42,6 @@ try {
     add.click(); add.click(); add.click();
   });
   assert(await page.isDisabled(".add"));
-  await page.waitForSelector("#pending:not(:empty)");
   await page.waitForSelector(".add:enabled");
   assert.equal(await page.locator("#queue li").count(),2);
   assert.equal(operations.length,2);
@@ -52,10 +51,10 @@ try {
   const settingsTop=()=>page.locator("#limit").evaluate(e=>e.getBoundingClientRect().top);
   const idleTop=await settingsTop();
   await page.click("#skip");
-  await page.waitForSelector("#pending:not(:empty)");
+  assert(await page.isDisabled("#skip"));
   assert.equal(await settingsTop(),idleTop);
   await page.waitForSelector("#skip:enabled");
-  await page.waitForSelector("#pending:empty",{state:"attached"});
+  assert.equal(await page.locator("#pending").count(),0);
   assert(dropped);
   assert.equal(operations.length,4);
   assert.equal(operations[2],operations[3]);
@@ -63,10 +62,23 @@ try {
   assert.equal(await page.innerText("time"), "0:00 / 1:00");
   assert.equal(await page.innerText("#notice"),"");
   await page.click(".play");
+  assert.equal(await page.getAttribute(".play","aria-pressed"),"true");
+  assert(!(await page.innerText("footer")).includes("Confirming"));
   await page.waitForFunction(() => document.querySelector("video")!.currentTime > 0.5);
   await page.click(".play");
   await page.waitForFunction(() => document.querySelector("video")!.paused);
   assert.equal(operations.length,6);
+  await page.waitForSelector("#skip:enabled");
+  await page.evaluate(()=>{
+    const play=document.querySelector<HTMLButtonElement>(".play")!;
+    play.click();
+    if (play.ariaPressed!=="true") throw Error("play must be immediate");
+    play.click();
+  });
+  assert.equal(await page.getAttribute(".play","aria-pressed"),"false");
+  await page.waitForSelector("#skip:enabled");
+  assert.equal(operations.length,8);
+  assert.match(await page.innerText("#status"),/Paused/);
   console.log("500 ms RTT: duplicate clicks, lost acknowledgment and reconnect passed");
 } finally {
   await browser.close();

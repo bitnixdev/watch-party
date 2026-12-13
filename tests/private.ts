@@ -162,6 +162,7 @@ try {
   await b.waitForSelector("text=Open a valid invitation");
   assert.equal((await anon.post(origin+"/session",{data,headers:{Origin:origin}})).status(),403);
   await enter(guest,replacement);
+  await guest.click("#more");
   await guest.click("#logout");
   await guest.waitForSelector("text=Open a valid invitation");
   assert.equal((await anon.get(origin+"/session")).status(),401);
