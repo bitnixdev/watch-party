@@ -69,7 +69,7 @@ try {
   await page.waitForFunction(()=>document.querySelector("video")!.currentTime>0.35);
   assert.match(await page.innerText("time"),/0:12/);
   assert(!requests.some(r=>r.endsWith(".jpg")));
-  await page.check("#previews");
+  assert.equal(await page.locator("#previews").count(),0);
   await page.locator("#seek").evaluate(input=>{
     (input as HTMLInputElement).value="6130";
     input.dispatchEvent(new Event("input"));

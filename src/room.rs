@@ -48,6 +48,9 @@ pub enum Action {
     Remove { id: Id },
     Move { id: Id, before: Option<Id> },
     Play,
+    SelectEntry { id: Id },
+    PlayEntry { id: Id },
+    Step { forward: bool },
     Pause,
     Seek { position: u64 },
     Skip,
@@ -76,6 +79,7 @@ pub struct Report {
 
 #[derive(Clone, Default)]
 struct Viewer {
+    name: String,
     seen: u64,
     stalled: Option<u64>,
     ready: bool,
@@ -134,10 +138,38 @@ impl Room {
 
     pub fn join(&mut self, id: Id, now: u64) {
         self.viewers.entry(id).or_insert(Viewer {
+            name: String::new(),
             seen: now,
             stalled: Some(now),
             ready: false,
         });
+    }
+
+    pub fn rename(&mut self, id: Id, name: &str) -> bool {
+        let Some(viewer) = self.viewers.get_mut(&id) else {
+            return false;
+        };
+        let name: String = name
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(24)
+            .collect();
+        if viewer.name == name {
+            return false;
+        }
+        viewer.name = name;
+        true
+    }
+
+    pub fn names(&self) -> BTreeMap<Id, &str> {
+        self.viewers
+            .iter()
+            .filter(|(_, v)| !v.name.is_empty())
+            .map(|(&id, v)| (id, v.name.as_str()))
+            .collect()
     }
 
     pub fn leave(&mut self, id: Id) {
@@ -252,6 +284,38 @@ impl Room {
                     return None;
                 }
                 match action {
+                    SelectEntry { id } if self.state.queue.contains(&id) => {
+                        self.select(Some(id), 0);
+                    }
+                    PlayEntry { id }
+                        if self.viewers.contains_key(&viewer) && self.state.queue.contains(&id) =>
+                    {
+                        self.select(Some(id), 0);
+                        self.state.playing = true;
+                    }
+                    Step { forward } if self.playable() && self.viewers.contains_key(&viewer) => {
+                        let fps = self.current().map_or(25., |a| a.fps);
+                        let frame = if fps > 0. { (1000. / fps).max(1.) } else { 40. };
+                        // Use the fractional grid rather than accumulating rounded
+                        // milliseconds. Round up so we land inside the new frame.
+                        let at = self.position(now) as f64;
+                        let phase = at % frame;
+                        let target = if phase < 1. {
+                            (at / frame).floor() * frame
+                        } else {
+                            at
+                        };
+                        let position = (if forward {
+                            target + frame
+                        } else {
+                            target - frame
+                        })
+                        .ceil()
+                        .min(self.duration().saturating_sub(1) as f64)
+                            as u64;
+                        self.state.playing = false;
+                        self.select(Some(entry), position);
+                    }
                     Play if self.viewers.contains_key(&viewer) => {
                         if self.duration() > 0 && self.state.position == self.duration() {
                             self.select(Some(entry), 0);

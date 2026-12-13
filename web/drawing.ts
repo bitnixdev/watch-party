@@ -1,12 +1,12 @@
 type Point = [number, number];
 type Line = [...Point, ...Point];
-type Mark = {cursor: Point} | {keep: Line} | {fade: Line} | "clear";
-type Stroke = {viewer: number; mark: {keep: Line}};
+type Mark = {cursor: Point} | {keep: Line} | {fade: Line} | "clear" | "clear_mine";
+type Stroke = {viewer: number; color?:number; mark: {keep: Line}};
 type Message = {type: "board"; entry: number | null; capacity?: number; lines: Stroke[]} |
-  {type: "ink"; entry: number; viewer: number; mark: Mark};
+  {type: "ink"; entry: number; viewer: number; color?:number; removed?:number[]; mark: Mark};
 
 const scale = 65535;
-const color = (id: number) => `hsl(${(id * 137.508 + 21) % 360} 88% 70%)`;
+const color = (rgb: number) => "#" + rgb.toString(16).padStart(6,"0");
 
 export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
   const canvas = document.querySelector<HTMLCanvasElement>("#ink")!;
@@ -14,16 +14,29 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
   const draw = document.querySelector<HTMLButtonElement>("#draw")!;
   const keep = document.querySelector<HTMLButtonElement>("#keep")!;
   const clear = document.querySelector<HTMLButtonElement>("#clear")!;
+  const mine = document.querySelector<HTMLButtonElement>("#clear-mine")!;
+  const picker = document.querySelector<HTMLInputElement>("#ink-color")!;
+  let names: Record<number,string> = {};
+  let chosen = false;
+  try {
+    const saved = localStorage.getItem("inkColor");
+    if (saved && /^#[a-f0-9]{6}$/i.test(saved)) { picker.value = saved; chosen = true; }
+  } catch {}
+  picker.oninput = () => {
+    chosen = true;
+    try { localStorage.setItem("inkColor",picker.value); } catch {}
+  };
+  mine.onclick = () => send({type:"ink", entry, mark:"clear_mine"});
   let entry: number | null = null, board: number | null = null;
   let viewer: number, capacity: number;
   let lines: Stroke[] = [];
-  let fading: {viewer: number; line: Line; until: number}[] = [];
-  const cursors = new Map<number, {point: Point; until: number}>();
+  let fading: {viewer: number; color:number; line: Line; until: number}[] = [];
+  const cursors = new Map<number, {point: Point; color:number; until: number}>();
   let last: Point | undefined, frame = 0, next = 0;
 
   function enable(on: boolean) {
     draw.ariaPressed = String(on);
-    keep.hidden = clear.hidden = !on;
+    picker.hidden = mine.hidden = keep.hidden = clear.hidden = !on;
     canvas.classList.toggle("drawing", on);
     last = undefined;
   }
@@ -68,18 +81,18 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
       ctx.lineTo(u*w/scale, v*h/scale);
       ctx.stroke();
     }
-    for (const s of lines) segment(s.viewer, s.mark.keep);
+    for (const s of lines) segment(s.color ?? 0xffbc71, s.mark.keep);
     fading = fading.filter(s => s.until > now);
     for (const s of fading) {
       ctx.globalAlpha = Math.min(1, (s.until - now) / 600);
-      segment(s.viewer, s.line);
+      segment(s.color, s.line);
     }
     ctx.globalAlpha = 1;
     ctx.font = "600 12px system-ui";
-    for (const [id, {point:[u,v], until}] of cursors) {
+    for (const [id, {point:[u,v], color:rgb, until}] of cursors) {
       if (now >= until) { cursors.delete(id); continue; }
       const x = u*w/scale, y = v*h/scale;
-      ctx.fillStyle = color(id);
+      ctx.fillStyle = color(rgb);
       ctx.beginPath();
       ctx.moveTo(x,y);
       ctx.lineTo(x+6,y+18);
@@ -90,10 +103,10 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
       ctx.strokeStyle = "#101519";
       ctx.stroke();
       ctx.fill();
-      const label = "Viewer " + id, width = ctx.measureText(label).width + 16;
+      const label = names[id] || "Viewer " + id, width = ctx.measureText(label).width + 16;
       const left = Math.min(w-width, x+12), top = y+36 > h ? y-25 : y+13;
       ctx.fillRect(left, top, width, 22);
-      ctx.fillStyle = "#101519";
+      ctx.fillStyle = ((rgb>>16)*299 + ((rgb>>8)&255)*587 + (rgb&255)*114) > 145000 ? "#101519" : "#fff";
       ctx.fillText(label, left+8, top+15);
     }
     if (cursors.size || fading.length) schedule();
@@ -110,21 +123,27 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
       return;
     }
     if (msg.entry !== board) return;
-    if (canvas.hidden && msg.mark !== "clear" && !("keep" in msg.mark)) return;
-    const {viewer:id, mark} = msg;
+    if (canvas.hidden && typeof msg.mark !== "string" && !("keep" in msg.mark)) return;
+    const {viewer:id, mark, color:rgb = 0xffbc71} = msg;
     const now = performance.now();
-    if (mark === "clear") {
+    if (mark === "clear_mine") {
+      const removed = new Set(msg.removed ?? [id]);
+      lines = lines.filter(s=>!removed.has(s.viewer));
+      fading = fading.filter(s=>!removed.has(s.viewer));
+      for (const key of removed) cursors.delete(key);
+    } else if (mark === "clear") {
+      cursors.clear();
       lines = [];
       fading = [];
     } else {
       if ("keep" in mark) {
-        lines.push({viewer:id, mark});
+        lines.push({viewer:id, mark, color:rgb});
         if (lines.length > capacity) lines.shift();
       }
-      if ("fade" in mark) fading.push({viewer:id, line:mark.fade, until:now+2400});
+      if ("fade" in mark) fading.push({viewer:id, color:rgb, line:mark.fade, until:now+2400});
       if (id !== viewer && !canvas.hidden) {
         const point = "cursor" in mark ? mark.cursor : ("keep" in mark ? mark.keep : mark.fade).slice(2) as Point;
-        cursors.set(id, {point, until:now+1800});
+        cursors.set(id, {point, color:rgb, until:now+1800});
       }
     }
     schedule();
@@ -143,21 +162,24 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
       canvas.setPointerCapture(e.pointerId);
       last = point;
     }
+    const rgb = parseInt(picker.value.slice(1),16);
     let mark: Mark = {cursor:point};
     if (last) {
       const line: Line = [...last, ...point];
       mark = keep.ariaPressed === "true" ? {keep:line} : {fade:line};
       // Local preview while the authoritative echo crosses the network.
-      fading.push({viewer, line, until:now+600});
+      fading.push({viewer, color:rgb, line, until:now+600});
       schedule();
       last = e.type === "pointerup" ? undefined : point;
     }
-    send({type:"ink", entry, mark});
+    send({type:"ink", entry, mark, color:rgb});
   }
   canvas.onpointerdown = canvas.onpointermove = canvas.onpointerup = pointer;
   canvas.onlostpointercapture = canvas.onpointercancel = () => { last = undefined; };
 
-  return {receive, update(id: number | null, self: number) {
+  return {receive, update(id: number | null, self: number, labels: Record<number,string>) {
+    names = labels;
+    if (!chosen && self) picker.value = ["#ffb65c","#74f1c5","#ff80ae","#96baff","#ffed77"][self%5];
     viewer = self;
     draw.hidden = !id;
     if (entry !== id) enable(false);

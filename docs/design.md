@@ -72,7 +72,7 @@ Offer a visible selector with estimated usage per hour and for the remaining dur
 - A selection is a **ceiling**, not a fixed quality. Adapt down and recover only within it. Offer audio-only without losing the room position. Never silently exceed the cap when a rendition isn't ready; offer a lower option or wait. No upscaling. Consider reduced frame rates at the lowest rates.
 - Generate per-policy HLS master playlists exposing only eligible renditions, including on native Safari. Enforce on the server rather than relying on player controls. On a cap change cancel obsolete loads where possible, swap the playlist at the shared position and avoid sending room commands. Do not mix up users' playlists in caches.
 - Measure actual encoded sizes including audio. Bitrates are planning estimates, not billing guarantees: VBR peaks, seeks, retries, previews and protocol overhead matter. Count delivered media bytes per session server-side where browser metrics are incomplete. Label estimates and the limits of measurement honestly.
-- No viewer-side prefetch of upcoming items. Keep forward buffers modest where controllable. Lazy-load previews for the visible time range only, with a previews-off option. Server-side fetching and encoding may run ahead independently.
+- No viewer-side prefetch of upcoming items. Keep forward buffers modest where controllable. Lazy-load previews for the visible time range only, automatically while scrubbing video. Server-side fetching and encoding may run ahead independently.
 
 ## Ingest and preparation
 

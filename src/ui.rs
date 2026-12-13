@@ -161,6 +161,12 @@ pub fn queue(room: &Room) -> String {
                     entry
                         .is_some_and(|a| a.error.is_some())
                         .then(|| control("Retry", "retry", false, None)),
+                    control(
+                        if current { "Restart" } else { "Play" },
+                        "play_entry",
+                        false,
+                        None,
+                    ),
                     control("Up", "move", i == 0, i.checked_sub(1).map(|j| &ids[j])),
                     control("Down", "move", i + 1 == ids.len(), ids.get(i + 2)),
                     control("Remove", "remove", false, None),
@@ -223,6 +229,17 @@ struct Tools {
         hidden = true
     )]
     keep: &'static str,
+    #[el(
+        input,
+        type = "color",
+        id = "ink-color",
+        title = "Ink color",
+        bluth::attr::custom("aria-label", "Ink color"),
+        hidden = true
+    )]
+    color: (),
+    #[el(button, id = "clear-mine", hidden = true)]
+    mine: &'static str,
     #[el(button, id = "clear", hidden = true)]
     clear: &'static str,
     #[el(
@@ -263,7 +280,7 @@ struct Transport {
         id = "seek",
         type = "range",
         min = "0",
-        step = "10",
+        step = "1",
         value = "0",
         bluth::attr::custom("aria-label", "Shared position")
     )]
@@ -278,8 +295,6 @@ struct Transport {
     limit: Limit,
     #[el(div, id = "tools")]
     tools: Tools,
-    #[el(div, id = "preview-option", hidden = true)]
-    preview_option: PreviewOption,
     #[el(p, id = "notice", role = "alert")]
     notice: (),
 }
@@ -328,6 +343,19 @@ struct Quality {
 struct Status {
     #[el(strong, id = "status", role = "status")]
     status: &'static str,
+    #[el(
+        input,
+        id = "display-name",
+        placeholder = "Your name",
+        title = "Display name",
+        autocomplete = "off",
+        bluth::attr::custom("aria-label", "Display name"),
+        bluth::attr::custom("autocorrect", "off"),
+        bluth::attr::custom("autocapitalize", "off"),
+        bluth::attr::custom("spellcheck", "false"),
+        bluth::attr::custom("maxlength", "24")
+    )]
+    name: (),
     #[el(span, id = "presence")]
     presence: &'static str,
     #[el(time, id = "time")]
@@ -351,14 +379,6 @@ struct Controls {
     #[el(button, id = "continue")]
     #[default("Continue without waiting")]
     resume: &'static str,
-}
-
-#[derive(Element)]
-struct PreviewOption {
-    #[el(input, type = "checkbox", id = "previews")]
-    input: (),
-    #[el(label, for = "previews")]
-    label: &'static str,
 }
 
 #[derive(Element)]
@@ -494,7 +514,10 @@ pub async fn invite() -> impl IntoResponse {
 pub async fn page() -> impl IntoResponse {
     let controls = Controls::new(
         button("join", "Join playback"),
-        button("play", "Play"),
+        Button {
+            title: Some("Space to play or pause · , and . to step"),
+            ..button("play", "Play")
+        },
         "Skip",
     );
     let player = Player {
@@ -509,7 +532,6 @@ pub async fn page() -> impl IntoResponse {
             controls,
             seek: (),
             preview: (),
-            preview_option: PreviewOption::new("Show previews while scrubbing"),
             pending: (),
             limit: Limit {
                 label: "Data limit",
@@ -532,22 +554,24 @@ pub async fn page() -> impl IntoResponse {
             tools: Tools {
                 draw: "Draw",
                 keep: "Keep ink",
+                color: (),
+                mine: "Clear mine",
                 clear: "Clear all",
-                queue: "Queue",
+                queue: "Playlist",
                 logout: "Sign out",
             },
             notice: (),
         },
     };
     let queue = Queue {
-        title: "Queue",
+        title: "Playlist",
         list: (),
         sources: Sources {
-            label: "Add to queue",
+            label: "Add to playlist",
             url: (),
             fetch: "Fetch",
             metadata: (),
-            submit: "Add to queue",
+            submit: "Add to playlist",
         },
         browse: Browse {
             library: "Library",
@@ -560,7 +584,10 @@ pub async fn page() -> impl IntoResponse {
             status: (),
             choices: (),
         },
-        add: button("add", "Add test clip"),
+        add: Button {
+            variant: bluth_ui::ButtonVariant::Outline,
+            ..button("add", "Add test clip")
+        },
     };
     Page {
         head: Head::new("Watch Party"),

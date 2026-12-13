@@ -12,12 +12,17 @@ pub enum Mark {
     Cursor([u16; 2]),
     Fade([u16; 4]),
     Keep([u16; 4]),
+    ClearMine,
     Clear,
 }
 
 #[derive(Clone, Serialize)]
 struct Stroke {
     viewer: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<u32>,
+    #[serde(skip)]
+    owner: crate::access::Session,
     mark: Mark,
 }
 
@@ -70,24 +75,54 @@ impl Ink {
         )
     }
 
-    pub fn publish(&self, viewer: u64, entry: u64, mark: Mark) {
+    pub fn publish(
+        &self,
+        viewer: u64,
+        owner: crate::access::Session,
+        entry: u64,
+        mark: Mark,
+        color: Option<u32>,
+    ) {
         let mut board = self.board.lock().unwrap();
         if board.entry != Some(entry) || !board.viewers.contains(&viewer) {
             return;
         }
+        let color = color.filter(|v| *v <= 0xffffff);
+        let mut removed = std::collections::BTreeSet::new();
         match mark {
+            Mark::ClearMine => {
+                // Private ownership survives reconnects. Demo sessions share a
+                // dummy credential, so distinguish those by connection instead.
+                removed.insert(viewer);
+                board.lines.retain(|s| {
+                    if s.viewer == viewer || (owner.0 != 0 && s.owner == owner) {
+                        removed.insert(s.viewer);
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
             Mark::Clear => board.lines.clear(),
             Mark::Keep(_) => {
                 if board.lines.len() == CAPACITY {
                     board.lines.pop_front();
                 }
-                board.lines.push_back(Stroke { viewer, mark });
+                board.lines.push_back(Stroke {
+                    viewer,
+                    owner,
+                    mark,
+                    color,
+                });
             }
             _ => {}
         }
-        let _ = self
-            .updates
-            .send(json!({"type":"ink","entry":entry,"viewer":viewer,"mark":mark}).to_string());
+        let mut message =
+            json!({"type":"ink","entry":entry,"viewer":viewer,"mark":mark,"color":color});
+        if !removed.is_empty() {
+            message["removed"] = json!(removed);
+        }
+        let _ = self.updates.send(message.to_string());
     }
 }
 
@@ -99,21 +134,25 @@ mod tests {
     fn only_kept_lines_survive_reconnect_and_only_on_the_same_clip() {
         let ink = Ink::default();
         let keep = Mark::Keep([0, 0, 400, 500]);
+        let paint =
+            |viewer, entry, mark| ink.publish(viewer, crate::access::Session(0), entry, mark, None);
         ink.sync(Some(1), vec![2]);
-        ink.publish(1, 1, keep);
-        ink.publish(2, 2, keep);
-        ink.publish(2, 1, Mark::Fade([0; 4]));
-        ink.publish(2, 1, Mark::Cursor([0; 2]));
-        ink.publish(2, 1, keep);
+        paint(1, 1, keep);
+        paint(2, 2, keep);
+        paint(2, 1, Mark::Fade([0; 4]));
+        paint(2, 1, Mark::Cursor([0; 2]));
+        paint(2, 1, keep);
         ink.sync(Some(1), vec![3]);
+        paint(3, 1, keep);
+        paint(3, 1, Mark::ClearMine);
         let snapshot: serde_json::Value = serde_json::from_str(&ink.subscribe().0).unwrap();
         assert_eq!(
             snapshot["lines"],
             json!([{"viewer":2,"mark":{"keep":[0,0,400,500]}}])
         );
-        ink.publish(3, 1, Mark::Clear);
+        paint(3, 1, Mark::Clear);
         assert!(ink.board.lock().unwrap().lines.is_empty());
-        ink.publish(3, 1, keep);
+        paint(3, 1, keep);
         ink.sync(Some(2), vec![3]);
         assert!(ink.board.lock().unwrap().lines.is_empty());
     }

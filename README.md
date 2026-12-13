@@ -18,9 +18,11 @@ From a checkout, use `nix run . -- demo`. The first build generates a timestampe
 2. In one window, choose a data limit, click **Join playback**, then **Play**. Audio starts muted.
 3. Join from the other window a few seconds later. Compare the timecodes, seek in either window, or change quality in just one.
 
-The room always uses the full-viewport player. Toggle the **Queue** pane from the bottom controls, or press Escape to hide it. The controls dim when idle and return on pointer, touch or keyboard activity.
+The room always uses the full-viewport player. Toggle the **Playlist** pane from the bottom controls, or press Escape to hide it. The controls dim when idle and return on pointer, touch or keyboard activity.
 
-Turn on **Draw** to share a colored cursor over the video. Drag with a mouse, pen or finger to draw. Marks fade after about two seconds unless **Keep ink** is on when you draw. Kept lines survive reconnects and late joins, not a clip change or server restart. The room keeps the latest 4,096 line segments in memory. **Clear all** erases everyone's marks.
+Press **Space** to play or pause. **,** and **.** pause the room and step backward or forward by roughly one frame (using the average rate for variable-rate video). Select a playlist item before joining, or use **Play** on any item after joining to start it for everyone without reordering. Scrubbing shows thumbnails automatically when available in video mode.
+
+Edit your display name next to the viewer count. Your browser remembers it and your ink color. Turn on **Draw** to share a colored cursor over the video. Drag with a mouse, pen or finger to draw. Marks fade after about two seconds unless **Keep ink** is on when you draw. Kept lines survive reconnects and late joins, not a clip change or server restart. The room keeps the latest 4,096 line segments in memory. **Clear mine** removes just your own ink. **Clear all** erases everyone's marks.
 
 The last viewer leaving pauses the room. Restarting from the same directory restores the queue and position paused. State and cached media live in `.watch-party/`.
 
@@ -28,7 +30,7 @@ The last viewer leaving pauses the room. Restarting from the same directory rest
 
 ## Add your own videos
 
-Under **Add to queue**, paste an HTTPS link to a public post on YouTube, X/Twitter, TikTok, Instagram, Reddit or another [supported site](docs/operations.md#public-video-links). Choose **Fetch** to preview the title, creator and duration when available, then **Add to queue** to start downloading. Editing the link clears the preview. Watch Party uses yt-dlp without account cookies. Use videos you have permission to download. To add local files instead, point the server at a library:
+Under **Add to playlist**, paste an HTTPS link to a public post on YouTube, X/Twitter, TikTok, Instagram, Reddit or another [supported site](docs/operations.md#public-video-links). Choose **Fetch** to preview the title, creator and duration when available, then **Add to playlist** to start downloading. Editing the link clears the preview. Watch Party uses yt-dlp without account cookies. Use videos you have permission to download. To add local files instead, point the server at a library:
 
 ```sh
 WATCH_LIBRARY=/absolute/path/to/videos nix run github:bitnixdev/watch-party -- demo

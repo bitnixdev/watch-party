@@ -10,7 +10,7 @@ type Room = {
 type Snapshot = {
   duration:number; policies:Policy[]; queue:string; downloads:boolean;
   room: Room; anchor: number | null; barrier: number;
-  active: number[]; waiting: number[];
+  active: number[]; waiting: number[]; names: Record<number,string>;
 };
 
 const el = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -26,11 +26,16 @@ const choices = el("#choices");
 const pickerStatus = el("#picker-status");
 const url = el<HTMLInputElement>("#url");
 const preview = el("#preview");
-const previews = el<HTMLInputElement>("#previews");
-try { previews.checked = localStorage.getItem("previews") === "on"; } catch {}
-previews.onchange = () => {
-  try { localStorage.setItem("previews", previews.checked ? "on" : "off"); } catch {}
+const displayName = el<HTMLInputElement>("#display-name");
+try { displayName.value = localStorage.getItem("displayName")?.slice(0,24) ?? ""; } catch {}
+displayName.oninput = () => {
+  try { localStorage.setItem("displayName", displayName.value); } catch {}
 };
+displayName.onchange = () => {
+  if (joined) send({type:"rename",name:displayName.value});
+};
+displayName.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) displayName.blur(); };
+function joinRoom() { send({type:"join",name:displayName.value}); }
 function current(s = state) { return s?.room.current; }
 function playable(s = state) { return !!s?.room.entry && (current(s)?.playable ?? true); }
 const join = button(".join");
@@ -102,7 +107,7 @@ function transmit(intent: Intent) {
   ws.send(intent.data);
 }
 
-function command(action: string, args: { source?:string; id?:number; before?:number|null; position?:number; barrier?:number } = {}, room = state?.room) {
+function command(action: string, args: { source?:string; forward?:boolean; id?:number; before?:number|null; position?:number; barrier?:number } = {}, room = state?.room) {
   const key = ["add","enqueue","restore"].includes(action) ? "add" : args.id ? "entry:" + args.id : "transport";
   if (!room || pending.has(key) || ws.readyState !== WebSocket.OPEN) return;
   notice.textContent = "";
@@ -138,7 +143,7 @@ function connect() {
         viewer = msg.viewer;
         logout.hidden = !msg.private;
         sentBytes = 0;
-        if (joined) send({ type: "join" });
+        if (joined) joinRoom();
         for (const intent of pending.values()) transmit(intent);
         break;
       case "policy":
@@ -169,7 +174,7 @@ function connect() {
         }
         if (!msg.ok) notice.textContent = link
           ? "Could not add this link. Use the full HTTPS address of a single public video or post."
-          : "Could not apply this change. Check the source or queue and try again.";
+          : "Could not apply this change. Check the source or playlist and try again.";
         break;
       }
       case "state":
@@ -281,7 +286,7 @@ function sync() {
   if (aligning || Math.abs(drift) > 1500 || (!running && Math.abs(drift) > 80)) {
     aligning = false;
     video.playbackRate = 1;
-    if (Math.abs(drift) > 20) {
+    if (Math.abs(drift) > (running ? 20 : 1)) {
       video.currentTime = position / 1000;
       return;
     }
@@ -318,7 +323,7 @@ join.onclick = () => {
   showQueue(false);
   render();
   delivery.attach(target(state),false);
-  if (joined) send({ type:"join" });
+  if (joined) joinRoom();
 };
 
 function suspend() {
@@ -331,19 +336,36 @@ document.addEventListener("visibilitychange", () => {
 });
 leave.onclick = () => exitPlayback();
 play.onclick = () => command(state?.room.playing ? "pause" : "play");
+document.addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+      picker.open || !joined || (e.target as HTMLElement).closest("input,textarea,select,[contenteditable]")) return;
+  if (e.key === " ") {
+    if ((e.target as HTMLElement).closest("button:focus-visible")) return;
+    e.preventDefault();
+    if (!e.repeat) play.click();
+  } else if ((e.key === "," || e.key === ".") && !seek.disabled) {
+    e.preventDefault();
+    command("step", {forward:e.key === "."});
+  }
+});
 skip.onclick = () => command("skip");
 add.onclick = () => command("add");
 resume.onclick = () => command("continue", { barrier:state?.barrier });
 mute.onclick = () => {
   video.muted = !video.muted;
-  mute.textContent = video.muted ? "Unmute" : "Mute";
 };
+function updateMute() {
+  mute.ariaPressed = String(video.muted);
+  mute.textContent = video.muted ? "Unmute" : "Mute";
+}
+video.onvolumechange = updateMute;
+updateMute();
 seek.oninput = () => {
   scrub ??= state?.room;
-  if (!joined || !current()?.preview || !previews.checked || quality.value === "audio") return;
+  if (!joined || !current()?.preview || quality.value === "audio") return;
   const value = seek.valueAsNumber;
   void delivery.preview(Math.min(duration-1,value)).then(cue=>{
-    if (!cue || !scrub || seek.valueAsNumber!==value || !previews.checked || !joined) return;
+    if (!cue || !scrub || seek.valueAsNumber!==value || quality.value === "audio" || !joined) return;
     preview.hidden = false;
     preview.style.backgroundImage = "url(" + cue.url + ")";
     preview.style.backgroundPosition = "-" + cue.x + "px -" + cue.y + "px";
@@ -475,6 +497,10 @@ el("#queue").onclick = event => {
   if (!control) return;
   const id = Number(control.closest("li")!.dataset.id);
   const { action, before } = control.dataset;
+  if (action === "play_entry") {
+    if (command(active ? "play_entry" : "select_entry",{id})) showQueue(false);
+    return;
+  }
   command(action!, action === "move" ? { id, before: Number(before) || null } : { id });
 };
 
@@ -483,7 +509,7 @@ function renderQueue(next: Snapshot) {
   if (state?.queue !== next.queue) {
     const list = el("#queue");
     list.innerHTML = next.queue;
-    el("#heading").textContent = "Queue (" + list.childElementCount + ")";
+    el("#heading").textContent = "Playlist (" + list.childElementCount + ")";
   }
 }
 
@@ -498,8 +524,7 @@ function render() {
   const preparing = !empty && (!playable() || unavailable);
   el("#prompt").hidden = joined && !empty && !preparing;
   video.hidden = !joined || empty || preparing;
-  el("#preview-option").hidden = !joined || !current()?.preview || quality.value === "audio";
-  el("#prompt").textContent = !room ? "Connecting…" : empty ? "Open the queue to add a video" :
+  el("#prompt").textContent = !room ? "Connecting…" : empty ? "Open the playlist to add a video" :
     current()?.title ?? "Test clip " + room.entry;
   if (preparing) el("#prompt").textContent = unavailable ? "Waiting for your data limit" : current()?.error || current()?.stage || "Preparing…";
   el("#audio").hidden = !joined || empty || preparing || quality.value !== "audio";
@@ -514,26 +539,37 @@ function render() {
   seek.disabled = play.disabled || preparing || !delivery.available;
   skip.disabled = empty || pending.has("transport");
   resume.disabled = pending.has("transport");
+  play.ariaPressed = String(!!room?.playing);
   play.textContent = room?.playing ? "Pause" : room?.position === duration ? "Replay" : "Play";
   mute.hidden = leave.hidden = !joined;
   add.disabled = button("#enqueue").disabled = button("#library").disabled = button("#recent").disabled = !state || pending.has("add");
   if (!state && picker.open) picker.close();
   resume.hidden = !active || !state?.room.playing || state.anchor !== null || state.waiting.includes(viewer);
-  el("#presence").textContent = state ? (joined ? "Viewer " + viewer + " · " : "") + state.active.length + " watching" : "Connecting…";
+  displayName.placeholder = joined ? "Viewer " + viewer : "Your name";
+  const presence = el("#presence");
+  presence.textContent = state ? state.active.length + " watching" : "Connecting…";
+  presence.title = state?.active.map(id=>state!.names[id] || "Viewer "+id).join(", ") ?? "";
   const status = el("#status");
   document.body.classList.toggle("watching", joined);
 
-  ink.update(video.hidden || quality.value === "audio" || !active ? null : room?.entry ?? null, viewer);
+  ink.update(video.hidden || quality.value === "audio" || !active ? null : room?.entry ?? null, viewer, state?.names ?? {});
   for (const b of document.querySelectorAll<HTMLButtonElement>("#queue button")) {
+    if (b.dataset.action === "play_entry") {
+      const label = !active ? "Select" : b.closest("li")!.ariaCurrent ? "Restart" : "Play";
+      if (b.textContent !== label) {
+        b.textContent = label;
+        b.setAttribute("aria-label",label+" "+b.closest("li")!.querySelector("span")!.firstChild!.textContent);
+      }
+    }
     b.disabled = !room || b.dataset.unavailable === "true" || pending.has("entry:" + b.closest("li")!.dataset.id);
   }
   if (!state || !room) {
     status.textContent = "Connecting…";
     return;
   }
-  const waiting = state.waiting.map(id => id === viewer ? "you" : "viewer " + id).join(", ");
+  const waiting = state.waiting.map(id => id === viewer ? "you" : state!.names[id] || "viewer " + id).join(", ");
   const mode = !room.playing ? "Paused" : state.anchor === null ? "Waiting for " + waiting : "Playing";
-  status.textContent = !room.entry ? "Queue empty" : (room.current?.title ?? "Test clip " + room.entry) + " · " + (preparing ? current()?.stage : mode);
+  status.textContent = !room.entry ? "Playlist empty" : (room.current?.title ?? "Test clip " + room.entry) + " · " + (preparing ? current()?.stage : mode);
 }
 
 for (const event of ["waiting","canplay","seeked","playing","pause","ended","loadedmetadata"]) {

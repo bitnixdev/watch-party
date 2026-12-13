@@ -39,8 +39,16 @@ enum Input {
     Ink {
         entry: u64,
         mark: ink::Mark,
+        #[serde(default)]
+        color: Option<u32>,
     },
-    Join,
+    Join {
+        #[serde(default)]
+        name: String,
+    },
+    Rename {
+        name: String,
+    },
     Leave,
     Report(Report),
     #[serde(skip)]
@@ -101,7 +109,7 @@ fn snapshot(store: &Store, sessions: &media::Sessions) -> String {
         "revision":s.revision,"playing":s.playing,"current":current},
         "queue":ui::queue(r),"downloads":r.catalog.library.downloads,"duration":r.duration(),"policies":policies,
         "anchor":r.anchor,"barrier":r.barrier,
-           "active":r.active(),"waiting":if r.anchor.is_none() { r.waiting() } else { vec![] }})
+           "active":r.active(),"names":r.names(),"waiting":if r.anchor.is_none() { r.waiting() } else { vec![] }})
     .to_string()
 }
 
@@ -127,11 +135,16 @@ fn coordinate(
         let mut viewer = 0;
         let mut reply = None;
         let mut command = None;
+        let mut renamed = false;
         if let Some(event) = event {
             viewer = event.viewer;
             reply = event.reply;
             match event.input {
-                Input::Join => store.room.join(viewer, now),
+                Input::Join { name } => {
+                    store.room.join(viewer, now);
+                    renamed = store.room.rename(viewer, &name);
+                }
+                Input::Rename { name } => renamed = store.room.rename(viewer, &name),
                 Input::Leave => store.room.leave(viewer),
                 Input::Report(r) => store.room.report(viewer, r, now),
                 Input::Lookup { link, tx } => {
@@ -156,6 +169,7 @@ fn coordinate(
         let ok = store.update(now, viewer, command)?;
         // An idle clock tick or heartbeat shouldn't serialize the whole queue.
         if revision != store.room.state.revision
+            || renamed
             || active != store.room.active()
             || (store.room.anchor.is_none() && waiting != store.room.waiting())
         {
@@ -302,7 +316,7 @@ async fn session(mut socket: WebSocket, mut service: Service, identity: access::
                     continue;
                 };
                 let Ok(input) = serde_json::from_str::<Input>(&data) else { continue };
-                if let Input::Ink {entry, mark} = input {
+                if let Input::Ink {entry, mark, color} = input {
                     // Presence is disposable. Bound fan-out and rely on the
                     // periodic session recheck rather than querying SQLite per point.
                     if window.elapsed() >= Duration::from_secs(1) {
@@ -310,7 +324,7 @@ async fn session(mut socket: WebSocket, mut service: Service, identity: access::
                         marks_sent = 0;
                     }
                     if marks_sent < 80 {
-                        service.ink.publish(viewer, entry, mark);
+                        service.ink.publish(viewer, identity, entry, mark, color);
                         marks_sent += 1;
                     }
                     continue;
