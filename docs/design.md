@@ -11,7 +11,7 @@ These decisions are settled:
 - One persistent room. No room directory, multi-room abstraction or host election.
 - Every admitted participant can play, pause, seek, skip, add, remove and reorder. The queue is always collaborative. No host-only transport or queue mode.
 - Wait for a struggling participant after a short grace period. Correct modest drift locally by speeding up or slowing down, not repeated jumps.
-- Ingest permitted YouTube videos and local files. Fetch the best available video up to 1080p plus best suitable audio on the server. Viewer preferences never reduce source quality for others. No embedded YouTube players or independent ad timelines.
+- Ingest permitted public video links and local files. Fetch the best available video up to 1080p plus best suitable audio on the server. Viewer preferences never reduce source quality for others. No embedded YouTube players or independent ad timelines.
 - Standalone Rust application. Serve a browser client; no viewer installation. The queue is primary. Looping is optional for testing, not the delivery model.
 - Removing an entry is not deleting media. Re-adding should reuse expensive work. Thumbnails and high resolutions never gate playback.
 
@@ -24,7 +24,7 @@ browser  ── HTTPS commands / WebSocket events ── Rust room coordinator �
    │                                                    │
    └── authenticated HLS + previews ── artifact store ◀── background workers
                                                          ▲
-                                       local files / server-side YouTube fetch
+                                       local files / server-side yt-dlp fetch
 ```
 
 Use Rust (Tokio and Axum) for the service, coordinator and worker orchestration. Start with one process, SQLite in WAL mode and bounded subprocess workers. Use a small TypeScript browser client with HTML video, hls.js where supported and native HLS fallback for Safari. No separate broker, WebRTC relay or always-running live encoder. Serve the same prepared media to all clients with separate quality choices. Keep high-volume segment delivery off the coordinator's event loop.
@@ -78,7 +78,7 @@ Offer a visible selector with estimated usage per hour and for the remaining dur
 
 A queue append returns immediately with a stable entry and provisional title. Resolve metadata asynchronously. Show title, duration, preparation stage, playable qualities, progress when known and actionable failures. Browsing and transport must remain responsive during downloads, encoding and thumbnail work.
 
-1. **Resolve:** accept supported YouTube video URLs or opaque local library IDs. Normalize provider video IDs and look up cached media before fetching. No arbitrary URL fetcher, playlist expansion, DRM bypass or arbitrary filesystem paths in v1. Local inputs are read-only. Detect changed local files, don't trust a path as immutable identity.
+1. **Resolve:** accept individual public video URLs from supported sites or opaque local library IDs. Normalize provider video IDs and look up cached media before fetching. No arbitrary URL fetcher, playlist expansion, DRM bypass or arbitrary filesystem paths in v1. Local inputs are read-only. Detect changed local files, don't trust a path as immutable identity.
 2. **Acquire:** coalesce simultaneous requests for the same source. Download best video at or below 1080p and appropriate audio, merging without unnecessary conversion. Preserve the acquired original. Probe duration, tracks, timestamps, codecs and dimensions. If no compatible source exists, report why. Start from completed downloads initially; overlap ingest and preparation only where the format safely supports it.
 3. **Prepare:** output HLS VOD with aligned fragmented MP4 segments, initially H.264 + AAC, separate audio, ~4-second segments with keyframes on common boundaries. Normalize time origins so switching quality, seeking and audio-only stay aligned. Remux compatible tracks only when codec, timing, keyframes and bitrate fit. Benchmark hardware encoding against software encoding for low bitrate quality; retain a CPU fallback.
 4. **Publish:** atomically expose validated files and manifests. `Playable` means at least one rendition with audio can play; `Ready` means planned jobs are complete. Distinguish availability per viewer cap. Initially publish complete seekable renditions independently, low quality first. Never advertise missing segments. Progressive partial playback is a later optimization: publish only available ranges, prioritize sought regions where possible and expose pending seeks honestly.
@@ -124,7 +124,7 @@ Test on real phones and tablets in Safari on iOS/iPadOS and Chrome on Android. I
 
 ### 3. Durable ingestion, cache and previews
 
-Add local library selection, YouTube acquisition, worker scheduling, progressive rendition availability, seeking sprites and recent history. Test duplicate URLs, remove/re-add, restart mid-encode, bad inputs, missing artifacts, recipe changes and storage pressure. Verify cached re-add performs no unnecessary download or encode. Confirm a failed thumbnail worker never blocks a seek.
+Add local library selection, anonymous yt-dlp acquisition, worker scheduling, progressive rendition availability, seeking sprites and recent history. Test duplicate URLs, remove/re-add, restart mid-encode, bad inputs, missing artifacts, recipe changes and storage pressure. Verify cached re-add performs no unnecessary download or encode. Confirm a failed thumbnail worker never blocks a seek.
 
 ### 4. Private sharing and deployment
 

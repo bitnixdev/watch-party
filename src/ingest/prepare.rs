@@ -94,7 +94,7 @@ pub fn run(mut asset: Asset, job: Job, library: &Library) -> std::result::Result
                 }
                 match &asset.source {
                     Source::Local{..}=>"Cannot read this video. Check the library file and format, then add it again.",
-                    Source::Youtube{..}=>"Download failed. Check availability and yt-dlp, then retry.",
+                    Source::Youtube{..} | Source::Remote{..}=>"Download failed. Check that the video is public, plays without signing in and has a supported format.",
                 }
             })?;
         }
@@ -162,19 +162,55 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
                 return Err("changed".into());
             }
         }
-        Source::Youtube { id } => {
-            if !library.youtube {
-                return Err("YouTube disabled".into());
+        source @ (Source::Youtube { .. } | Source::Remote { .. }) => {
+            if !library.downloads {
+                return Err("Remote downloads disabled".into());
             }
-            // Only a normalized ID reaches the downloader. Require direct HTTPS
-            // tracks so no manifest can hand network fetching to a media decoder.
-            let out=run_tool(sandbox::command("yt-dlp",None,Some(tmp.path()))?
-                .args(["--ignore-config","--no-plugin-dirs","--no-playlist","--no-cache-dir",
-                    "--proxy","","--socket-timeout","20","--retries","2","--no-simulate",
-                    "--print","after_move:%(title)s","--merge-output-format","mkv",
-                    "-f","bv[height<=1080][protocol=https]+ba[protocol=https]/b[height<=1080][protocol=https]",
-                    "-o","video.%(ext)s","--"])
-                .arg(format!("https://www.youtube.com/watch?v={id}")),3600)?;
+            let url = source.download_url().ok_or("unsupported video URL")?;
+            // Keep remote manifests away from media decoders. Allow portrait
+            // 1080x1920 posts and silent video when no combined format exists.
+            let formats = concat!(
+                "bv[width<=1080][height>1080][height<=1920][protocol=https]+ba[protocol=https]/",
+                "b[width<=1080][height>1080][height<=1920][protocol=https]/",
+                "bv[height<=1080][protocol=https]+ba[protocol=https]/",
+                "b[height<=1080][protocol=https]/",
+                "bv[height<=1080][protocol=https]/bv[width<=1080][height<=1920][protocol=https]"
+            );
+            let out = run_tool(
+                sandbox::command("yt-dlp", None, Some(tmp.path()))?
+                    .args([
+                        "--ignore-config",
+                        "--no-plugin-dirs",
+                        "--no-playlist",
+                        "--no-cache-dir",
+                        "--no-cookies",
+                        "--no-cookies-from-browser",
+                        "--use-extractors",
+                        "default,-generic",
+                        "--playlist-items",
+                        "1",
+                        "--match-filter",
+                        "!is_live",
+                        "--proxy",
+                        "",
+                        "--socket-timeout",
+                        "20",
+                        "--retries",
+                        "2",
+                        "--no-simulate",
+                        "--print",
+                        "after_move:%(title)s",
+                        "--merge-output-format",
+                        "mkv",
+                        "-f",
+                        formats,
+                        "-o",
+                        "video.%(ext)s",
+                        "--",
+                    ])
+                    .arg(url),
+                3600,
+            )?;
             sandbox::validate(tmp.path())?;
             let file = fs::read_dir(tmp.path())?
                 .flatten()

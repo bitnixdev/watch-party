@@ -28,6 +28,8 @@ The last viewer leaving pauses the room. Restarting from the same directory rest
 
 ## Add your own videos
 
+Choose **Public video link** under **Add to queue** and paste an HTTPS link to a public post on YouTube, X/Twitter, TikTok, Instagram, Reddit or another [supported site](docs/operations.md#public-video-links). Watch Party uses yt-dlp without account cookies. Use videos you have permission to download. To add local files instead, point the server at a library:
+
 ```sh
 WATCH_LIBRARY=/absolute/path/to/videos nix run github:bitnixdev/watch-party -- demo
 ```
@@ -40,7 +42,7 @@ The library is read-only. Watch Party stores a private copy of each queued sourc
 
 ## Share a private room
 
-Use a fresh state directory and the private service, not the demo. The [deployment guide](docs/operations.md) covers the NixOS module, HTTPS proxy, worker isolation, invitations and session revocation. Both the demo and private rooms accept YouTube links via yt-dlp by default. On NixOS, run `sudo watch-party-admin` to get an invite that works until revoked or rotated. Browser sessions last 30 days; reuse the same link to return.
+Use a fresh state directory and the private service, not the demo. The [deployment guide](docs/operations.md) covers the NixOS module, HTTPS proxy, worker isolation, invitations and session revocation. On NixOS, run `sudo watch-party-admin` to get an invite that works until revoked or rotated. Browser sessions last 30 days; reuse the same link to return.
 
 Before deploying, verify sandboxing and network restrictions on your host. Live provider access and playback on physical mobile devices have not been verified.
 

@@ -150,13 +150,20 @@ function connect() {
         sentBytes = msg.bytes;
         clock.observe(msg.sent, msg.now, performance.now());
         break;
-      case "ack":
+      case "ack": {
+        let enqueue = false;
         for (const [key,intent] of pending) {
-          if (intent.op === msg.op) pending.delete(key);
+          if (intent.op === msg.op) {
+            enqueue = intent.label === "enqueue";
+            pending.delete(key);
+          }
         }
         render();
-        if (!msg.ok) notice.textContent = "Could not apply this change. Check the source or queue and try again.";
+        if (!msg.ok) notice.textContent = enqueue && source.value === "remote"
+          ? "Could not add this link. Use the full HTTPS address of a single public video or post."
+          : "Could not apply this change. Check the source or queue and try again.";
         break;
+      }
       case "state":
         receive(msg);
     }
@@ -342,13 +349,13 @@ seek.onchange = () => {
 seek.onpointercancel = () => { scrub = undefined; preview.hidden = true; };
 
 source.onchange = () => {
-  url.disabled = url.hidden = source.value !== "youtube";
+  url.disabled = url.hidden = source.value !== "remote";
   url.required = !url.hidden;
 };
 sources.onsubmit = event => {
   event.preventDefault();
   if (source.value.startsWith("recent:")) command("restore",{id:Number(source.value.slice(7))});
-  else command("enqueue",{source:source.value==="youtube" ? url.value.trim() : source.value});
+  else command("enqueue",{source:source.value==="remote" ? url.value.trim() : source.value});
 };
 
 el("#queue").onclick = event => {

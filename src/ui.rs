@@ -17,10 +17,10 @@ pub fn sources(room: &Room) -> String {
         .iter()
         .map(|(id, path)| el::option(value(id.clone()), crate::ingest::title(path)))
         .collect::<Vec<_>>();
-    if library.youtube {
+    if library.downloads {
         options.push(el::option(
-            value("youtube".to_owned()),
-            "YouTube video".to_owned(),
+            value("remote".to_owned()),
+            "Public video link".to_owned(),
         ));
     }
     for &id in room.state.history.iter().rev().take(12) {
@@ -338,9 +338,9 @@ struct Sources {
         input,
         id = "url",
         type = "url",
-        placeholder = "YouTube video URL",
+        placeholder = "YouTube, X, TikTok or other video URL",
         hidden = true,
-        bluth::attr::custom("aria-label", "YouTube video URL")
+        bluth::attr::custom("aria-label", "Public video URL (no login required)")
     )]
     url: (),
     #[el(button, id = "enqueue", type = "submit")]

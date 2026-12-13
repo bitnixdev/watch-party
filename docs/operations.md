@@ -76,11 +76,13 @@ sudo watch-party-admin
 
 Open the printed invitation on a device allowed by your tailnet policy. Use **Serve**, not Funnel. [Serve's `--bg` configuration](https://tailscale.com/kb/1242/tailscale-serve) survives restarts; the room data lives separately under `/var/lib/watch-party`. The room does not expire. After a browser session expires, open the same valid invitation to rejoin.
 
-## YouTube (optional)
+## Public video links
 
-Use only permitted videos. yt-dlp downloads directly by default, including in private rooms. Only the downloader and its subprocesses have network access among media workers. Direct downloads do not filter outbound destinations. When upgrading a proxy-based installation, remove `youtubeProxy` and `WATCH_YOUTUBE_PROXY` explicitly; old proxy settings are rejected rather than silently bypassed. Set `settings.youtube = false;` to disable YouTube and give the NixOS service a private network namespace.
+Use only permitted videos. yt-dlp downloads directly by default, including in private rooms. Only the downloader and its subprocesses have network access among media workers. Direct downloads do not filter outbound destinations. When upgrading a proxy-based installation, remove `youtubeProxy` and `WATCH_YOUTUBE_PROXY` explicitly; old proxy settings are rejected rather than silently bypassed. For compatibility the switch is still named `settings.youtube`. Set `settings.youtube = false;` to disable **all** remote downloads and give the NixOS service a private network namespace.
 
-Select **YouTube video** and enter a single HTTPS watch, short, embed or youtu.be link. Only the validated video ID is used to build a canonical URL. yt-dlp runs without user configuration, plugins or playlist expansion. It requests direct HTTPS video up to 1080p and audio, with a combined-stream fallback. Manifest-only sources and videos requiring credentials may fail. The automated adapter test substitutes a local executable and never requests a live video.
+Select **Public video link** and paste an HTTPS link to one video or post. Accepted sites include YouTube, X/Twitter, TikTok (including vm, vt and /t/ share links), Instagram, Facebook (watch, video and reel links), Reddit, Vimeo, Dailymotion, Twitch clips, Streamable, Bilibili, Bluesky, Pinterest, Snapchat Spotlight, Rumble, Imgur, Coub, Tumblr and LinkedIn. Use the full post URL if a shortened or app-specific link is rejected.
+
+Watch Party reconstructs a site-specific URL without tracking parameters and disables the generic extractor, user configuration, plugins and cookie imports. It requests at most one video from a post. Downloads need direct HTTPS tracks up to 1080p (including 1080×1920 portrait). Live streams, manifest-only sources and login-required videos are not supported. A public page, particularly on Facebook or Instagram, can still require authentication from a server IP. No account credentials are supplied. Provider tests use a local downloader stub, not live sites.
 
 ## Preparation and storage
 

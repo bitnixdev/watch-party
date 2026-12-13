@@ -120,7 +120,7 @@ impl Asset {
         match self.next() {
             _ if self.error.is_some() => "Failed".to_string(),
             Some(Job::Acquire) => match self.source {
-                Source::Youtube { .. } => "Downloading video",
+                Source::Youtube { .. } | Source::Remote { .. } => "Downloading video",
                 Source::Local { .. } => "Reading video",
             }
             .into(),

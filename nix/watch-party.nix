@@ -53,7 +53,7 @@ in {
           youtube = mkOption {
             type = types.bool;
             default = true;
-            description = "Allow direct downloads of supported YouTube videos.";
+            description = "Allow anonymous yt-dlp downloads from supported video sites, including YouTube, X and TikTok.";
           };
 
           maxClients = mkOption {

@@ -372,7 +372,7 @@ async fn main() -> Result<()> {
         let origin = format!("http://{}", listener.local_addr()?);
         (origin, Listener::Local(listener))
     };
-    ingest::configure_workers(!demo, !library.files.is_empty() || library.youtube)?;
+    ingest::configure_workers(!demo, !library.files.is_empty() || library.downloads)?;
     ingest::init(settings.reserve_mb)?;
     let mut store = Store::open(rusqlite::Connection::open(".watch-party/room.sqlite")?)?;
     store.room.catalog.library = library;

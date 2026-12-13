@@ -35,13 +35,14 @@ console.log("A <video> & title");
   p.setDefaultTimeout(14000);
   await p.goto(url);
   async function enqueue(source:string) {
-    await p.selectOption("#source","youtube");
+    await p.selectOption("#source",{label:"Public video link"});
     await p.fill("#url",source);
     await p.click("#enqueue");
     await p.waitForSelector("#enqueue:enabled");
   }
   await enqueue("https://example.com/watch?v=abcdefgh-_0");
   assert.equal(await p.locator("#queue li").count(),1);
+  assert.match(await p.innerText("#notice"), /single public video/);
   await enqueue("https://youtu.be/abcdefgh-_0?t=10");
   await enqueue("https://www.youtube.com/watch?v=abcdefgh-_0&list=ignored");
   await p.waitForFunction(()=>document.querySelectorAll("li.asset").length===2 &&
@@ -73,7 +74,27 @@ console.log("A <video> & title");
   await p.waitForFunction(()=>document.querySelectorAll("li.asset").length===2 &&
     Array.from(document.querySelectorAll("li.asset")).every(e=>e.textContent!.includes("Ready")));
   assert.equal((await readFile(calls,"utf8")).trim().split("\n").length,3);
-  console.log("Offline adapter: canonical URL, coalescing, cached restart and interrupted acquisition passed");
+  await enqueue("https://twitter.com/demo/status/123456789?s=20");
+  await enqueue("https://x.com/demo/status/123456789");
+  await enqueue("https://www.tiktok.com/@creator/video/7232398765123456789?tracking=drop");
+  await enqueue("https://vm.tiktok.com/ZTest123/");
+  await enqueue("https://www.facebook.com/reel/123456789/");
+  await p.waitForFunction(()=>document.querySelectorAll("li.asset").length===7 &&
+    Array.from(document.querySelectorAll("li.asset")).every(e=>e.textContent!.includes("Ready")));
+  const downloads:string[][]=(await readFile(calls,"utf8")).trim().split("\n").slice(3).map(line=>JSON.parse(line));
+  assert.deepEqual(downloads.map(argv=>argv.at(-1)).sort(), [
+    "https://x.com/i/status/123456789",
+    "https://www.tiktok.com/share/video/7232398765123456789",
+    "https://vm.tiktok.com/ZTest123/",
+    "https://www.facebook.com/reel/123456789",
+  ].sort());
+  for (const argv of downloads) {
+    assert(argv.includes("--no-cookies") && argv.includes("--no-cookies-from-browser"));
+    assert.equal(argv[argv.indexOf("--playlist-items")+1],"1");
+    assert.equal(argv[argv.indexOf("--use-extractors")+1],"default,-generic");
+    assert.equal(argv.at(-2),"--");
+  }
+  console.log("Offline adapter: public posts, canonical URLs, coalescing, cached restart and interrupted acquisition passed");
 } finally {
   await browser.close();
   proc?.kill();
