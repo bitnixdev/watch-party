@@ -239,10 +239,14 @@ function connect() {
 
 const playbackToast = el("#playback-toast");
 let toastTimer: number | undefined;
-function showPlayback(message = "") {
+function showPlayback(actor?: string, playing = false) {
   clearTimeout(toastTimer);
-  playbackToast.textContent = message;
-  if (message) toastTimer = window.setTimeout(() => showPlayback(), 3000);
+  playbackToast.replaceChildren();
+  if (!actor) return;
+  const name = document.createElement("span");
+  name.textContent = actor;
+  playbackToast.append(name, playing ? " pressed play" : " paused");
+  toastTimer = window.setTimeout(() => showPlayback(), 3000);
 }
 
 function receive(next: Snapshot) {
@@ -257,7 +261,7 @@ function receive(next: Snapshot) {
   else if (state.room.playing !== next.room.playing) {
     const by = next.playbackBy;
     if (!joined || !active || by == null || by === viewer) showPlayback();
-    else showPlayback((next.names[by] || "Someone") + (next.room.playing ? " pressed play" : " paused"));
+    else showPlayback(next.names[by] || "Someone", next.room.playing);
   }
   renderQueue(next);
   state = next;

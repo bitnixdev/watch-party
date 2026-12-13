@@ -101,7 +101,11 @@ try {
   });
   await at(a,1,false);
   assert.equal(await a.textContent("#playback-toast"), "Someone paused");
+  assert(await a.isVisible("#playback-toast"));
+  assert(await a.isHidden("#status"));
   assert.equal(await b.textContent("#playback-toast"), "");
+  await a.waitForSelector("#status:visible");
+  assert.equal(await a.innerText("#status"), "Test clip 1");
   await b.evaluate(() => {
     const name = document.querySelector<HTMLInputElement>("#display-name")!;
     name.value = "Jamie";
@@ -115,6 +119,7 @@ try {
   await a.click("#skip");
   await Promise.all(pages.map(p => at(p,3,true)));
   assert.equal(await a.textContent("#playback-toast"), "");
+  assert(await a.isVisible("#status"));
   await seek(a,59000);
   await Promise.all(pages.map(p => at(p,2,true)));
   await b.click("#more");
