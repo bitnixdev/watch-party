@@ -1,5 +1,6 @@
 // An ephemeral TLS terminator forwards HTTP and upgrades to a private Unix
 // socket. Never bind the test proxy to the LAN or use production credentials.
+import { Database } from "bun:sqlite";
 import { chromium } from "playwright-core";
 import { createServer } from "node:tls";
 import { connect } from "node:net";
@@ -55,6 +56,11 @@ let proc:Awaited<ReturnType<typeof launch>>|undefined;
 try {
   const first=admin("invite");
   assert(first.startsWith(origin+"/invite#"));
+  assert.match(admin("access"), /Invite 1 never expires/);
+  const db = new Database(join(dir,".watch-party/access.sqlite"));
+  db.run("UPDATE invites SET issued=unixepoch()-864000, expires=unixepoch()-1");
+  assert.notEqual(Bun.spawnSync([binary,"keep-invite","1"],{cwd:dir,env}).exitCode,0);
+  assert.match(admin("access"), /Invite 1 expires .* UTC/);
   assert.notEqual(Bun.spawnSync([binary,"demo"],{cwd:dir,env:{...env,WATCH_ORIGIN:undefined},timeout:2000}).exitCode,0);
   assert.notEqual(Bun.spawnSync([binary,"access"],{cwd:dir,env:{...env,WATCH_ORIGIN:"https://other.test"}}).exitCode,0);
   proc=await launch();
@@ -67,6 +73,11 @@ try {
     assert.equal(result.status(),401,path);
   }
   const data={invite:first.split("#")[1]};
+  assert.equal((await anon.post(origin+"/session",{data,headers:{Origin:origin}})).status(),403);
+  db.run("UPDATE invites SET expires=unixepoch()+3600");
+  admin("keep-invite","1");
+  assert.match(admin("access"), /Invite 1 never expires/);
+  db.close();
   for (const bad of ["https://wrong.test","null",""]) {
     const r=await anon.post(origin+"/session",{data,headers:{Origin:bad}});
     assert.equal(r.status(),403);
@@ -129,6 +140,7 @@ try {
   await b.reload();
   await b.waitForSelector(".join:enabled");
   const replacement=admin("rotate");
+  assert.match(admin("access"), /Invite 2 never expires/);
   await b.waitForSelector("text=Open a valid invitation");
   assert.equal((await anon.post(origin+"/session",{data,headers:{Origin:origin}})).status(),403);
   await enter(guest,replacement);

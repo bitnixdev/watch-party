@@ -40,7 +40,7 @@ The library is read-only. Watch Party stores a private copy of each queued sourc
 
 ## Share a private room
 
-Use a fresh state directory and the private service, not the demo. The [deployment guide](docs/operations.md) covers the NixOS module, HTTPS proxy, worker isolation, invitations and session revocation. Both the demo and private rooms accept YouTube links via yt-dlp by default. On NixOS, run `sudo watch-party-admin` to get an invite.
+Use a fresh state directory and the private service, not the demo. The [deployment guide](docs/operations.md) covers the NixOS module, HTTPS proxy, worker isolation, invitations and session revocation. Both the demo and private rooms accept YouTube links via yt-dlp by default. On NixOS, run `sudo watch-party-admin` to get an invite that works until revoked or rotated. Browser sessions last 30 days; reuse the same link to return.
 
 Before deploying, verify sandboxing and network restrictions on your host. Live provider access and playback on physical mobile devices have not been verified.
 

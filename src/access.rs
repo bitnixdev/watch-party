@@ -81,9 +81,11 @@ fn issue(conn: &mut Connection, rotate: bool) -> Result<(i64, String)> {
     if rotate {
         tx.execute("DELETE FROM invites", [])?;
     }
+    // Zero means revocation only. Preserve the NOT NULL schema and honor
+    // deadlines on grants already shared under the old seven-day policy.
     tx.execute(
-        "INSERT INTO invites(digest,issued,expires) VALUES(?1,unixepoch(),unixepoch()+?2)",
-        params![digest(&secret), 7 * DAY],
+        "INSERT INTO invites(digest,issued,expires) VALUES(?1,unixepoch(),0)",
+        [digest(&secret)],
     )?;
     let id = tx.last_insert_rowid();
     tx.commit()?;
@@ -94,18 +96,19 @@ pub fn admin(mut conn: Connection, origin: &str, args: &[String]) -> Result<()> 
     match args {
         [cmd] if cmd=="invite" || cmd=="rotate"=>{
             let (id,secret)=issue(&mut conn,cmd=="rotate")?;
-            eprintln!("Invitation {id} · valid for 7 days. Share the following private link securely:");
+            eprintln!("Invitation {id} · valid until revoked or rotated. Share the following private link securely:");
             println!("{origin}/invite#{secret}");
         }
         [cmd] if cmd=="access"=>{
-            let mut q=conn.prepare("SELECT i.id,datetime(i.expires,'unixepoch'),s.id,datetime(s.expires,'unixepoch')
+            let mut q=conn.prepare("SELECT i.id,CASE WHEN i.expires=0 THEN 'never expires'
+                ELSE 'expires ' || datetime(i.expires,'unixepoch') || ' UTC' END,s.id,datetime(s.expires,'unixepoch')
                 FROM invites i LEFT JOIN sessions s ON s.invite=i.id AND s.expires>unixepoch()
                 ORDER BY i.id,s.id")?;
             let mut rows=q.query([])?;
             while let Some(row)=rows.next()?{
                 let id:i64=row.get(0)?;
                 let until:String=row.get(1)?;
-                print!("Invite {id} expires {until} UTC");
+                print!("Invite {id} {until}");
                 if let Some(s)=row.get::<_,Option<i64>>(2)? {
                     let end:String=row.get(3)?;
                     print!(" · session {s} expires {end} UTC");
@@ -113,11 +116,18 @@ pub fn admin(mut conn: Connection, origin: &str, args: &[String]) -> Result<()> 
                 println!();
             }
         }
+        [cmd,id] if cmd=="keep-invite"=>{
+            let updated = conn.execute(
+                "UPDATE invites SET expires=0 WHERE id=?1 AND (expires=0 OR expires>unixepoch())",
+                [id.parse::<i64>()?],
+            )?;
+            if updated == 0 { return Err("Invitation expired or not found".into()); }
+        }
         [cmd,id] if cmd=="revoke-invite" || cmd=="revoke-session"=>{
             let sql=if cmd=="revoke-invite" {"DELETE FROM invites WHERE id=?1"} else {"DELETE FROM sessions WHERE id=?1"};
             if conn.execute(sql,[id.parse::<i64>()?])?==0{return Err("ID not found".into());}
         }
-        _=>return Err("Usage: watch-party [demo | invite | access | rotate | revoke-invite ID | revoke-session ID]".into())
+        _=>return Err("Usage: watch-party [demo | invite | access | rotate | keep-invite ID | revoke-invite ID | revoke-session ID]".into())
     }
     Ok(())
 }
@@ -127,7 +137,7 @@ fn redeem(db: &mut Connection, secret: &str) -> Result<Option<String>> {
     let tx = db.transaction()?;
     // Selection and issuance are one write: rotation cannot slip between them.
     let created=tx.execute("INSERT INTO sessions(digest,invite,issued,expires)
-        SELECT ?1,id,unixepoch(),unixepoch()+?2 FROM invites WHERE digest=?3 AND expires>unixepoch()",
+        SELECT ?1,id,unixepoch(),unixepoch()+?2 FROM invites WHERE digest=?3 AND (expires=0 OR expires>unixepoch())",
         params![digest(&cookie),SESSION_SECONDS,digest(secret)])?;
     if created == 0 {
         return Ok(None);

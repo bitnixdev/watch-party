@@ -32,7 +32,7 @@ The service reads the file named by `WATCH_CONFIG`. For compatibility with older
 
 The module uses `/var/lib/watch-party` as its working directory and `/run/watch-party/http.sock` for nginx. It does not provision DNS, certificates or firewall rules. Leave nginx disabled until ready to serve HTTPS. Run `sudo watch-party-admin` to print a fresh invite, or `sudo watch-party-admin access` to list access. The module supplies the service account, directory and origin. Set `managedLibrary = true;` to create a curated library at `/srv/watch-party`. Existing state is bound to its configured HTTPS origin.
 
-- `invite` prints a reusable seven-day link. Share it privately. Its random secret is in the fragment, removed from the address bar before redemption. Entering the room creates a 30-day Secure, HttpOnly, SameSite=Strict cookie; the media gate still requires a separate join. Only secret hashes are stored in `.watch-party/access.sqlite`.
+- `invite` prints a reusable link valid until revoked or rotated. Existing timed links keep their deadlines. Use `keep-invite ID` to make an unexpired link permanent without changing its URL. Share it privately. Its random secret is in the fragment, removed from the address bar before redemption. Entering the room creates a 30-day Secure, HttpOnly, SameSite=Strict cookie; the media gate still requires a separate join. Only secret hashes are stored in `.watch-party/access.sqlite`.
 - `access` lists invitation and active session IDs and expiry times. `revoke-session ID` signs out one browser; it can still redeem a valid link. **Use `revoke-invite ID` for a leaked link**: it also revokes sessions issued by that invitation. `rotate` replaces all invitations and revokes all sessions. Sign out in the browser to end just that session.
 - New requests check the session, including every range, playlist, media segment and preview. Streams are also bound to their requesting session. WebSockets recheck on commands, state changes and a one-second timer. Revocation cannot recall bytes already delivered or in flight. Default limits include 32 room sockets, 24 concurrent media responses and a three-second WebSocket send deadline.
 
@@ -74,7 +74,7 @@ sudo tailscale serve status
 sudo watch-party-admin
 ```
 
-Open the printed invitation on a device allowed by your tailnet policy. Use **Serve**, not Funnel. [Serve's `--bg` configuration](https://tailscale.com/kb/1242/tailscale-serve) survives restarts; the room data lives separately under `/var/lib/watch-party`. Generate a new invitation when one expires; this does not replace the room.
+Open the printed invitation on a device allowed by your tailnet policy. Use **Serve**, not Funnel. [Serve's `--bg` configuration](https://tailscale.com/kb/1242/tailscale-serve) survives restarts; the room data lives separately under `/var/lib/watch-party`. The room does not expire. After a browser session expires, open the same valid invitation to rejoin.
 
 ## YouTube (optional)
 
