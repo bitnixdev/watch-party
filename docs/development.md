@@ -27,6 +27,7 @@ bun tests/demo.ts                # installed Chrome
 bun tests/drawing.ts             # two Chrome viewers, cursor and ink lifetime across viewports
 bun tests/latency.ts             # Chrome, 500 ms simulated round trip
 bun tests/delivery.ts            # Chrome and Playwright WebKit on macOS with native HLS
+bun tests/windows.ts             # 3-minute 29.97 fps video, cold seeks, timestamp continuity (WEBKIT=1 for Safari engine)
 bun tests/ingest.ts              # Chrome, generated local clips, reuse, repair and previews
 bun tests/provider.ts            # Chrome, offline downloader stub and interrupted acquisition
 ```

@@ -5,7 +5,7 @@ mod tests;
 
 use crate::{
     Service,
-    ingest::{Asset, Track},
+    ingest::{Asset, Track, windows},
     ladder::VIDEO,
     room::DURATION,
 };
@@ -78,6 +78,14 @@ pub static POLICIES: LazyLock<Vec<Policy>> = LazyLock::new(|| {
     policies(&tracks, DURATION)
 });
 
+fn asset_policies(asset: &Asset) -> Vec<Policy> {
+    if asset.on_demand() {
+        policies(&windows::tracks(asset), asset.duration)
+    } else {
+        policies(&asset.tracks, asset.duration)
+    }
+}
+
 fn policies(available: &[Track], duration: u64) -> Vec<Policy> {
     let Some(sound) = available.iter().find(|t| t.name == "audio") else {
         return vec![];
@@ -105,7 +113,7 @@ fn policies(available: &[Track], duration: u64) -> Vec<Policy> {
             let bytes = audio + track.bytes;
             ceiling = ceiling.max(bytes);
             tracks.push(id.clone());
-            master.push_str(&format!("#EXT-X-STREAM-INF:BANDWIDTH={},AVERAGE-BANDWIDTH={},RESOLUTION={}x{},FRAME-RATE=25.000,CODECS=\"{},mp4a.40.2\",AUDIO=\"sound\"\n{id}/index.m3u8\n",audio_peak+track.peak,avg(bytes),track.width,track.height,track.codec));
+            master.push_str(&format!("#EXT-X-STREAM-INF:BANDWIDTH={},AVERAGE-BANDWIDTH={},RESOLUTION={}x{},CODECS=\"{},mp4a.40.2\",AUDIO=\"sound\"\n{id}/index.m3u8\n",audio_peak+track.peak,avg(bytes),track.width,track.height,track.codec));
         }
         if tracks.len() == 1 {
             continue;
@@ -150,7 +158,7 @@ impl Sessions {
             entry,
             asset: asset.cloned().map(Arc::new),
         };
-        asset.map_or_else(|| POLICIES.clone(), |a| policies(&a.tracks, a.duration))
+        asset.map_or_else(|| POLICIES.clone(), asset_policies)
     }
 
     pub fn select(
@@ -167,9 +175,7 @@ impl Sessions {
         }
         let asset = current.asset.clone();
         let policy = match asset.as_ref() {
-            Some(a) if a.playable() => policies(&a.tracks, a.duration)
-                .into_iter()
-                .find(|p| p.id == id)?,
+            Some(a) if a.playable() => asset_policies(a).into_iter().find(|p| p.id == id)?,
             Some(_) => return None,
             None => POLICIES.iter().find(|p| p.id == id)?.clone(),
         };
@@ -279,6 +285,11 @@ impl Subscription {
         } else {
             return None;
         };
+        // Check the subscription's track allowlist before spending any CPU.
+        if asset.on_demand() && !windows::complete(asset, track) {
+            let data = windows::read(asset.clone(), track, file).await.ok()?;
+            return Some((Bytes::from(data), mime));
+        }
         let bytes = match tokio::fs::read(asset.folder(track).join(file)).await {
             Ok(data) if !data.is_empty() => data,
             _ => {

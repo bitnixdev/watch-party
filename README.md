@@ -38,7 +38,7 @@ Keep the working directory outside the library. At startup, Watch Party lists MP
 
 Open **Library** to search local videos by title and click **Add**. Open **Recently removed** to search the removal history, newest first, and click **Restore** to append a video to the queue. Neither dialog changes the link you’re typing.
 
-Playback can start once audio and the first video quality are ready. Higher qualities and optional scrubbing previews follow in the background. The default video ceiling is 240p. Choose **Auto** for uncapped playback.
+The server first downloads or copies the original. For videos longer than 16 seconds, playback can start as soon as the source is probed. FFmpeg encodes only the windows requested by viewers, keeping the source cadence. Viewers share cached segments. Seeking to a new position can take a moment. Short clips are still prepared in the background. The default video ceiling is 240p. Choose **Auto** for uncapped playback.
 
 The library is read-only. Watch Party stores a private copy of each queued source and reuses prepared media. **Removing a queue entry does not reclaim disk space.** Automatic eviction is not implemented.
 

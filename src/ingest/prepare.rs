@@ -1,3 +1,5 @@
+pub mod windows;
+
 use super::{Asset, Job, Library, Source, Track, sandbox, source};
 use crate::store::Result;
 use sha2::{Digest, Sha256};
@@ -166,7 +168,7 @@ pub fn run(mut asset: Asset, job: Job, library: &Library) -> std::result::Result
             let track = match inspect(&dest, &name, w, h, asset.duration) {
                 Ok(existing) => existing,
                 Err(_) => {
-                    encode(&asset, tmp.path(), &name, w, h, rate)
+                    encode(&asset, tmp.path(), &name, (w, h, rate), 0, asset.duration)
                         .map_err(|_| "Encoding failed. Check FFmpeg and free space, then retry.")?;
                     seal(tmp.path())
                         .map_err(|_| "Cannot record segment sizes. Check cache space.")?;
@@ -289,7 +291,7 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
                 "-format_whitelist",
                 FORMATS,
                 "-show_entries",
-                "stream=codec_type,width,height,duration:stream_side_data=rotation:format=duration",
+                "stream=codec_type,width,height,duration,avg_frame_rate:stream_side_data=rotation:format=duration",
                 "-of",
                 "json",
             ])
@@ -302,6 +304,12 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
         .iter()
         .find(|s| s["codec_type"] == "video")
         .ok_or("no video")?;
+    asset.fps = video["avg_frame_rate"]
+        .as_str()
+        .and_then(|s| s.split_once('/'))
+        .and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?))
+        .filter(|fps| fps.is_finite() && *fps > 0.)
+        .unwrap_or(0.);
     let dimension = |key: &str| {
         video[key]
             .as_u64()
@@ -333,7 +341,7 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
     Ok(())
 }
 
-fn ffmpeg(asset: &Asset, dir: &Path) -> Result<Command> {
+fn ffmpeg(asset: &Asset, dir: &Path, start_ms: u64) -> Result<Command> {
     let src = original(asset.digest.as_deref().unwrap());
     let mut cmd = sandbox::command("ffmpeg", Some(&src), Some(dir))?;
     cmd.args([
@@ -345,6 +353,9 @@ fn ffmpeg(asset: &Asset, dir: &Path) -> Result<Command> {
         "-threads",
         "2",
     ]);
+    if start_ms != 0 {
+        cmd.args(["-ss", &(start_ms as f64 / 1000.).to_string()]);
+    }
     cmd.args([
         "-protocol_whitelist",
         "file",
@@ -356,10 +367,17 @@ fn ffmpeg(asset: &Asset, dir: &Path) -> Result<Command> {
     Ok(cmd)
 }
 
-fn encode(asset: &Asset, dir: &Path, name: &str, w: u32, h: u32, rate: u32) -> Result<()> {
-    let mut cmd = ffmpeg(asset, dir)?;
+fn encode(
+    asset: &Asset,
+    dir: &Path,
+    name: &str,
+    (w, h, rate): (u32, u32, u32),
+    start_ms: u64,
+    duration_ms: u64,
+) -> Result<()> {
+    let mut cmd = ffmpeg(asset, dir, start_ms)?;
     let audio = name == "audio";
-    let mut seconds = asset.duration as f64 / 1000.;
+    let mut seconds = duration_ms as f64 / 1000.;
     if audio {
         if !asset.audio {
             cmd.args([
@@ -390,7 +408,13 @@ fn encode(asset: &Asset, dir: &Path, name: &str, w: u32, h: u32, rate: u32) -> R
             "-map",
             "0:v:0",
             "-vf",
-            &format!("setpts=PTS-STARTPTS,fps=25,scale={w}:{h},setsar=1"),
+            &format!("scale={w}:{h},setsar=1"),
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base",
+            "1:90000",
+            "-force_key_frames",
+            "expr:gte(t,n_forced*4)",
             "-c:v",
             "libx264",
             "-threads",
@@ -402,9 +426,9 @@ fn encode(asset: &Asset, dir: &Path, name: &str, w: u32, h: u32, rate: u32) -> R
             "-profile:v",
             "main",
             "-level",
-            "4.0",
+            "4.2",
             "-g",
-            "100",
+            "9999",
             "-sc_threshold",
             "0",
             "-bf",
@@ -423,7 +447,11 @@ fn encode(asset: &Asset, dir: &Path, name: &str, w: u32, h: u32, rate: u32) -> R
         "-f",
         "hls",
         "-hls_time",
-        "4",
+        if !audio && asset.on_demand() {
+            "5"
+        } else {
+            "4"
+        },
         "-hls_playlist_type",
         "vod",
         "-hls_segment_type",
@@ -432,7 +460,7 @@ fn encode(asset: &Asset, dir: &Path, name: &str, w: u32, h: u32, rate: u32) -> R
     ])
     .arg(sandbox::output(dir).join("%d.m4s"))
     .arg(sandbox::output(dir).join("index.m3u8"));
-    run_tool(&mut cmd, 7200)?;
+    run_tool(&mut cmd, if asset.on_demand() { 60 } else { 7200 })?;
     sandbox::validate(dir)?;
     Ok(())
 }
@@ -493,7 +521,7 @@ fn inspect(dir: &Path, name: &str, width: u32, height: u32, duration: u64) -> Re
         if let Some(value) = line.strip_prefix("#EXTINF:") {
             let len = value.trim_end_matches(',').parse::<f64>()?;
             let file = format!("{segments}.m4s");
-            if lines.next() != Some(&file) || !(0.001..=4.1).contains(&len) {
+            if lines.next() != Some(&file) || !(0.001..=4.5).contains(&len) {
                 return Err("bad playlist".into());
             }
             let path = dir.join(file);
@@ -551,12 +579,18 @@ fn time(ms: u64) -> String {
     )
 }
 
-fn previews(asset: &Asset, dir: &Path) -> Result<()> {
-    let mut cmd = ffmpeg(asset, dir)?;
+fn sprites(asset: &Asset, dir: &Path, sheet: Option<u64>) -> Result<()> {
+    let mut cmd = ffmpeg(asset, dir, sheet.unwrap_or(0) * 80000)?;
+    if sheet.is_some() {
+        cmd.args(["-frames:v", "1"]);
+    }
     cmd.args(["-map","0:v:0","-vf","fps=1/5:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=4x4","-q:v","5","-start_number","0"]).arg(sandbox::output(dir).join("%d.jpg"));
-    run_tool(&mut cmd, 3600)?;
-    sandbox::validate(dir)?;
-    let mut index = File::create(dir.join("index.vtt"))?;
+    run_tool(&mut cmd, if sheet.is_some() { 60 } else { 3600 })?;
+    sandbox::validate(dir)
+}
+
+fn preview_index(asset: &Asset) -> Result<Vec<u8>> {
+    let mut index = Vec::new();
     writeln!(index, "WEBVTT\n")?;
     for i in 0..asset.duration.div_ceil(5000) {
         writeln!(
@@ -569,6 +603,12 @@ fn previews(asset: &Asset, dir: &Path) -> Result<()> {
             i / 4 % 4 * 90
         )?;
     }
+    Ok(index)
+}
+
+fn previews(asset: &Asset, dir: &Path) -> Result<()> {
+    sprites(asset, dir, None)?;
+    fs::write(dir.join("index.vtt"), preview_index(asset)?)?;
     if !previews_valid(dir, asset.duration) {
         return Err("incomplete preview".into());
     }

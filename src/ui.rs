@@ -100,6 +100,9 @@ fn details(asset: &crate::ingest::Asset) -> String {
         if !ready {
             parts.push("Playable".into());
         }
+        if asset.on_demand() {
+            parts.push("On demand".into());
+        }
         let qualities = asset
             .tracks
             .iter()

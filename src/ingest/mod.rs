@@ -1,4 +1,5 @@
 mod prepare;
+pub use prepare::windows;
 mod sandbox;
 pub use sandbox::init as configure_workers;
 mod source;
@@ -38,6 +39,8 @@ pub struct Asset {
     #[serde(default)]
     missing_original: bool,
     pub duration: u64,
+    #[serde(default)]
+    pub fps: f64,
     width: u32,
     height: u32,
     audio: bool,
@@ -56,6 +59,7 @@ impl Asset {
             digest: None,
             missing_original: false,
             duration: 0,
+            fps: 0.,
             width: 0,
             height: 0,
             audio: false,
@@ -65,8 +69,16 @@ impl Asset {
             failures: 0,
         }
     }
+    // Small clips cost less to prepare once. For longer sources, an HLS
+    // request can produce any missing window without waiting for earlier ones.
+    pub fn on_demand(&self) -> bool {
+        self.duration > windows::WINDOW_MS * 2 && self.digest.is_some() && !self.missing_original
+    }
+
     pub fn playable(&self) -> bool {
-        self.tracks.iter().any(|t| t.name == "audio") && self.tracks.iter().any(|t| t.height > 0)
+        self.on_demand()
+            || self.tracks.iter().any(|t| t.name == "audio")
+                && self.tracks.iter().any(|t| t.height > 0)
     }
     // Preserve aspect ratio. A source smaller than 144p gets a native-size baseline.
     fn plan(&self) -> Vec<(String, u32, u32, u32)> {
@@ -92,6 +104,9 @@ impl Asset {
         if self.digest.is_none() || self.missing_original {
             return Some(Job::Acquire);
         }
+        if self.on_demand() {
+            return None;
+        }
         let missing = self
             .plan()
             .into_iter()
@@ -107,7 +122,7 @@ impl Asset {
             "jpeg-160x90-5s-4x4-v1".to_string()
         } else {
             format!(
-                "fmp4-4s-v1-{:?}",
+                "fmp4-source-fps-v2-{:?}",
                 self.plan().into_iter().find(|v| v.0 == name)
             )
         };

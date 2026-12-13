@@ -94,7 +94,7 @@ fn snapshot(store: &Store, sessions: &media::Sessions) -> String {
     let s = &r.state;
     let policies = sessions.publish(s.entry, r.current());
     let current = r.current().map(|a| {
-        json!({"title":a.title,"stage":a.stage(),"preview":a.preview,
+        json!({"title":a.title,"fps":a.fps,"stage":a.stage(),"preview":a.preview || a.on_demand(),
         "error":a.error,"playable":a.playable()})
     });
     json!({"type":"state","room":{"generation":s.generation,"entry":s.entry,"position":s.position,
