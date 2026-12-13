@@ -15,7 +15,7 @@ nix run github:bitnixdev/watch-party -- demo
 From a checkout, use `nix run . -- demo`. The first build generates a timestamped test video. You don't need to supply any media.
 
 1. Open [http://127.0.0.1:3781/](http://127.0.0.1:3781/) in two browser windows. If you set `WATCH_PORT`, use the address printed at startup.
-2. In one window, click **Play**. Audio starts muted.
+2. In one window, click **Play**. Sound starts on unless the browser blocks audible autoplay. In that case, use the speaker to turn it on.
 3. Join from the other window a few seconds later. Compare the timecodes, seek in either window, or change quality in just one.
 
 The timeline and controls sit below the video, never on top of it. Use the speaker to toggle sound, or adjust the volume slider on desktop. Toggle the **Playlist** pane from the bottom controls, or press Escape to hide it. Controls dim only during playback and wake on pointer, touch or keyboard activity.

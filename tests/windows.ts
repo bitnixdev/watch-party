@@ -55,6 +55,7 @@ try {
   await p.waitForFunction(()=>document.querySelector("video")!.currentTime>129);
   await seek(7000);
   await p.waitForFunction(()=>document.querySelector("video")!.currentTime>9);
+  if (await p.getAttribute("#mute","aria-pressed")==="true") await p.click("#mute");
   await p.click("#mute");
   const audible = await p.locator("video").evaluate(async (el) => {
     const v = el as HTMLVideoElement;

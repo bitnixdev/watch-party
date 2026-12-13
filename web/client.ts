@@ -91,7 +91,7 @@ document.addEventListener("keydown", e => {
 });
 type Intent = { op: string; data: string; playback?: {entry: Room["entry"]; sent:boolean; desired:boolean}; link?: string; lastSent: number };
 const pending = new Map<string, Intent>();
-video.muted = true;
+let autoplayMuted = false;
 video.preservesPitch = true;
 let policyRequest = 0;
 
@@ -305,7 +305,14 @@ function ahead() {
 function startVideo() {
   if (starting) return;
   starting = true;
+  const audible = !video.muted;
   video.play().catch(error => {
+    if (error.name !== "NotAllowedError" || !joined || !audible) throw error;
+    // A viewer joining mid-play may not have interacted with the page yet.
+    if (!video.muted) autoplayMuted = video.muted = true;
+    updateMute();
+    return video.play();
+  }).catch(error => {
     if (error.name !== "AbortError" && joined)
       exitPlayback("Playback was blocked. Press Play to retry.");
   }).finally(() => { starting = false; });
@@ -335,24 +342,33 @@ function sync() {
     return;
   }
   if (!running && !video.paused) video.pause();
+  // Native HLS may ignore preload until play() is called.
+  if (running && video.paused && video.readyState === 0 && video.src) startVideo();
   if (video.readyState < 1 || video.seeking) return;
   const drift = position - video.currentTime * 1000;
   // Only chase the moving clock once the decoder has data. Seeking again
   // during a stall can continually cancel the very segment being fetched.
   // Native HLS can take longer to resume audio than our seek threshold.
-  // Let rate correction absorb that delay instead of chasing every seek.
+  // Give it time to settle instead of chasing every seek.
   if (aligning || !running) lastCatchUp = -Infinity;
-  const catchUp = running && video.readyState >= 3 && shouldCatchUp(drift, ahead(), performance.now() - lastCatchUp);
+  const sinceCatchUp = performance.now() - lastCatchUp;
+  const nativeAudio = !video.muted && delivery.native;
+  const catchUp = !aligning && running && video.readyState >= 3 &&
+    (shouldCatchUp(drift, ahead(), sinceCatchUp) || (nativeAudio && drift < -250 && sinceCatchUp >= 12000));
   if (aligning || catchUp || (!running && Math.abs(drift) > 80)) {
     aligning = false;
-    video.playbackRate = 1;
+    if (video.playbackRate !== 1) video.playbackRate = 1;
     if (Math.abs(drift) > (running ? 20 : 1)) {
       if (catchUp) lastCatchUp = performance.now();
-      video.currentTime = position / 1000;
+      // Audible native HLS needs time to restart audio on a buffered seek.
+      const lead = catchUp && nativeAudio && drift > 0 && ahead() > drift + 500
+        ? 350 : 0;
+      video.currentTime = Math.min(duration, position + lead) / 1000;
       return;
     }
   }
-  const rate = running ? correction(drift, ahead(), video.playbackRate) : 1;
+  // On native HLS each rate change can itself stall audible playback.
+  const rate = running && !nativeAudio ? correction(drift, ahead(), video.playbackRate) : 1;
   if (video.playbackRate !== rate) video.playbackRate = rate;
   if (running && video.paused && !video.ended && video.readyState >= 3) startVideo();
 }
@@ -415,6 +431,10 @@ leave.onclick = () => {
   exitPlayback();
 };
 play.onclick = () => {
+  if (autoplayMuted && (!joined || !state?.room.playing)) {
+    autoplayMuted = video.muted = false;
+    updateMute();
+  }
   if (joined) {
     const toggle = pending.get("transport")?.playback;
     if (toggle) {
@@ -445,6 +465,7 @@ add.onclick = () => command("add");
 const volume = el<HTMLInputElement>("#volume");
 let lastVolume = 1;
 mute.onclick = () => {
+  autoplayMuted = false;
   if (!video.volume) {
     video.volume = lastVolume;
     video.muted = false;
@@ -452,6 +473,7 @@ mute.onclick = () => {
   updateMute();
 };
 volume.oninput = () => {
+  autoplayMuted = false;
   video.volume = volume.valueAsNumber;
   video.muted = !video.volume;
   updateMute();

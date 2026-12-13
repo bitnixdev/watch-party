@@ -85,6 +85,8 @@ export class Delivery {
     this.video.load();
   }
 
+  get native() { return !this.hls; }
+
   async attach(position: number) {
     const url = this.source;
     if (!url) return;
@@ -116,10 +118,5 @@ export class Delivery {
       this.error("This browser cannot play HLS. Try a current browser.");
       return;
     }
-    // Muted playback can start without a gesture on most browsers.
-    video.play().catch(error => {
-      if (error.name !== "AbortError" && version === this.version)
-        this.error("Playback was blocked. Press Play to retry.");
-    });
   }
 }

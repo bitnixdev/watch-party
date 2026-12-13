@@ -25,12 +25,28 @@ async function painted(page: Page, expected: boolean) {
 try {
   const a = await browser.newPage();
   const b = await browser.newPage({viewport:{width:390,height:844}});
+  // Simulate an autoplay-restricted peer joining without a gesture.
+  await b.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let blocked = false;
+    HTMLMediaElement.prototype.play = function() {
+      if (!this.muted && !blocked) {
+        blocked = true;
+        return Promise.reject(new DOMException("Gesture required","NotAllowedError"));
+      }
+      return play.call(this);
+    };
+  });
   await Promise.all([join(a),join(b)]);
-  await a.click("#mute");
   assert.equal(await a.getAttribute("#mute","aria-pressed"),"true");
   await a.click("#mute");
   assert.equal(await a.getAttribute("#mute","aria-pressed"),"false");
+  await a.click("#mute");
   await a.click(".play");
+  await b.waitForFunction(()=>document.querySelector("video")!.muted && !document.querySelector("video")!.paused);
+  assert(await a.locator("video").evaluate(v=>!(v as HTMLVideoElement).muted));
+  await b.click("#mute");
+  assert.equal(await b.getAttribute("#mute","aria-pressed"),"true");
   await a.mouse.move(50,60);
   await a.waitForFunction(() => Number(getComputedStyle(document.querySelector("footer")!).opacity) < 0.3);
   await a.mouse.move(100,100);
