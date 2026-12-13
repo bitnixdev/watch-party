@@ -41,6 +41,9 @@ let
 in
   assert custom.services.watch-party.settings.future == future;
   assert unit.serviceConfig.PrivateNetwork;
+  assert !(unit.serviceConfig.ProtectKernelTunables or false);
+  assert !(unit.serviceConfig.ProtectKernelLogs or false);
+  assert builtins.elem "~@syslog" unit.serviceConfig.SystemCallFilter;
   assert lib.hasSuffix "/bin/hello" unit.serviceConfig.ExecStart;
   assert lib.hasSuffix "watch-party.json" (toString unit.environment.WATCH_CONFIG);
   assert legacy.systemd.services.watch-party.environment.WATCH_RESERVE_MB == "42";

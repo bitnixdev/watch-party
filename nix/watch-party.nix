@@ -147,9 +147,12 @@ in {
         PrivateTmp = true;
         PrivateNetwork = !settings.youtube;
         RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK"];
-        ProtectKernelTunables = true;
+        # Masking paths under /proc prevents an unprivileged PID namespace
+        # from mounting its own procfs. Keep the service capability-free,
+        # protect sysfs and deny kernel logging without overmounting /proc.
+        ReadOnlyPaths = ["/sys"];
+        SystemCallFilter = ["~@syslog"];
         ProtectKernelModules = true;
-        ProtectKernelLogs = true;
         ProtectControlGroups = true;
         LockPersonality = true;
         RestrictSUIDSGID = true;

@@ -17,7 +17,7 @@ pub fn init(private: bool, configured: bool) -> Result<()> {
             .status()?;
         if !status.success() {
             return Err(
-                "Private worker sandbox unavailable; check unprivileged user namespaces".into(),
+                "Private worker sandbox unavailable; check user namespaces and service restrictions on /proc".into(),
             );
         }
     }
