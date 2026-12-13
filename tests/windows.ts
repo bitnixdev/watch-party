@@ -55,6 +55,18 @@ try {
   await p.waitForFunction(()=>document.querySelector("video")!.currentTime>129);
   await seek(7000);
   await p.waitForFunction(()=>document.querySelector("video")!.currentTime>9);
+  await p.click("#mute");
+  const audible = await p.locator("video").evaluate(async (el) => {
+    const v = el as HTMLVideoElement;
+    let seeks = 0;
+    const count = () => seeks++;
+    v.addEventListener("seeking",count);
+    const start = v.currentTime;
+    await new Promise(resolve=>setTimeout(resolve,4000));
+    v.removeEventListener("seeking",count);
+    return {seeks,muted:v.muted,advance:v.currentTime-start};
+  });
+  assert(!audible.muted && audible.seeks <= 2 && audible.advance > 3, JSON.stringify(audible));
   const files=await readdir(join(dir,".watch-party/artifacts"),{recursive:true});
   assert(!files.some(f=>f.endsWith("index.m3u8")));
   assert(files.some(f=>f.endsWith("/128000/0.m4s")));

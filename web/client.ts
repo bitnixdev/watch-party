@@ -1,6 +1,6 @@
 import { Delivery, type Policy } from "./media";
 import { drawing } from "./drawing";
-import { Clock, correction } from "./sync";
+import { Clock, correction, shouldCatchUp } from "./sync";
 
 type Room = {
   current: { title:string; stage:string; error?:string; playable:boolean; preview:boolean } | null;
@@ -71,6 +71,7 @@ let joined = false;
 let stopped = false;
 let active = false;
 let aligning = true;
+let lastCatchUp = -Infinity;
 let starting = false;
 let scrub: Room | undefined;
 const ink = drawing(video, send);
@@ -338,17 +339,20 @@ function sync() {
   const drift = position - video.currentTime * 1000;
   // Only chase the moving clock once the decoder has data. Seeking again
   // during a stall can continually cancel the very segment being fetched.
-  const catchUp = running && video.readyState >= 3 &&
-    (Math.abs(drift) > 1500 || (drift > 250 && ahead() > drift + 250));
+  // Native HLS can take longer to resume audio than our seek threshold.
+  // Let rate correction absorb that delay instead of chasing every seek.
+  if (aligning || !running) lastCatchUp = -Infinity;
+  const catchUp = running && video.readyState >= 3 && shouldCatchUp(drift, ahead(), performance.now() - lastCatchUp);
   if (aligning || catchUp || (!running && Math.abs(drift) > 80)) {
     aligning = false;
     video.playbackRate = 1;
     if (Math.abs(drift) > (running ? 20 : 1)) {
+      if (catchUp) lastCatchUp = performance.now();
       video.currentTime = position / 1000;
       return;
     }
   }
-  const rate = running ? correction(drift, ahead()) : 1;
+  const rate = running ? correction(drift, ahead(), video.playbackRate) : 1;
   if (video.playbackRate !== rate) video.playbackRate = rate;
   if (running && video.paused && !video.ended && video.readyState >= 3) startVideo();
 }

@@ -10,7 +10,7 @@ These decisions are settled:
 
 - One persistent room. No room directory, multi-room abstraction or host election.
 - Every admitted participant can play, pause, seek, skip, add, remove and reorder. The queue is always collaborative. No host-only transport or queue mode.
-- Wait for a struggling participant after a short grace period. Correct modest drift locally by speeding up or slowing down, not repeated jumps.
+- Keep the room running when a participant stalls. Correct modest drift locally by speeding up or slowing down, not repeated jumps.
 - Ingest permitted public video links and local files. Fetch the best available video up to 1080p plus best suitable audio on the server. Viewer preferences never reduce source quality for others. No embedded YouTube players or independent ad timelines.
 - Standalone Rust application. Serve a browser client; no viewer installation. The queue is primary. Looping is optional for testing, not the delivery model.
 - Removing an entry is not deleting media. Re-adding should reuse expensive work. Thumbnails and high resolutions never gate playback.
@@ -47,7 +47,7 @@ Persist the ordered queue, current entry, playback generation, desired playing/p
 
 1. Open the player directly. Start muted and provide a Play fallback if autoplay is blocked.
 2. Start the shared clock immediately on Play when the source is playable. Never wait for individual viewer buffers. Heartbeats expire after 10 seconds; pause when no viewers remain. A manual pause during source preparation must survive completion.
-3. While playing, ignore drift under ~100 ms. If more than 250 ms behind with at least 250 ms buffered past the target, seek directly there. Otherwise, for 100 ms–1.5 s drift, apply a local rate near `clamp(1 + 0.08 × (target − actual), 0.95, 1.05)` with pitch preservation where available. Behind speeds up; ahead slows down. Return to 1× when aligned. Avoid acceleration when nearly out of buffer. For larger drift, explicit seeks or reconnects, seek once to the target and wait for readiness. Suppress corrective seeks until the prior seek settles and the decoder has data. Recovery may discard downloaded segments after a long stall.
+3. While playing, ignore drift under ~100 ms. If more than 250 ms behind with at least 250 ms buffered past the target, seek directly there. After a corrective seek, allow three seconds to resume and raise the buffered seek threshold to 600 ms for the first 12 seconds. Otherwise, for drift of 100 ms or more, hold a steady 2–5% rate correction until within 50 ms of the target. Behind speeds up; ahead slows down. Return to 1× when aligned. Avoid acceleration when nearly out of buffer. For larger drift, explicit seeks or reconnects, seek once to the target and wait for readiness. Suppress corrective seeks until the prior seek settles and the decoder has data. Recovery may discard downloaded segments after a long stall.
 
 Local volume, mute, subtitles, fullscreen, picture-in-picture, quality and temporary rate corrections never become shared commands. Programmatic `pause`, `play` and `seeked` events must not echo as new user actions. Scrubbing previews locally; commit one shared seek on release.
 
