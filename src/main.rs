@@ -84,6 +84,10 @@ enum Input {
         tx: oneshot::Sender<ui::Listings>,
     },
     Command(Command),
+    SeekStatus {
+        request: u64,
+        position: u64,
+    },
     Ping {
         sent: f64,
         #[serde(default)]
@@ -207,7 +211,10 @@ fn coordinate(
                     }
                 }
                 Input::Command(cmd) => command = Some(cmd),
-                Input::Ink { .. } | Input::Ping { .. } | Input::Policy { .. } => unreachable!(),
+                Input::Ink { .. }
+                | Input::Ping { .. }
+                | Input::SeekStatus { .. }
+                | Input::Policy { .. } => unreachable!(),
             }
         }
         worker.poll(&mut store.room.catalog, &store.room.state);
@@ -402,6 +409,12 @@ async fn session(mut socket: WebSocket, mut service: Service, identity: access::
                     let url=service.sessions.select(viewer,identity,entry,&id,bytes.clone());
                     let policy=json!({"type":"policy","request":request,"id":id,"url":url});
                     if !send(&mut socket,policy.to_string()).await {break;}
+                    continue;
+                }
+                if let Input::SeekStatus{request,position} = input {
+                    let job = service.sessions.progress(viewer,position);
+                    let reply=json!({"type":"seek_status","request":request,"job":job});
+                    if !send(&mut socket,reply.to_string()).await {break;}
                     continue;
                 }
                 if let Input::Ping{sent,timing} = input {

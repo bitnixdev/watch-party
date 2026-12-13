@@ -141,6 +141,7 @@ struct Subscription {
     policy: Policy,
     asset: Option<Arc<Asset>>,
     bytes: Arc<AtomicU64>,
+    requests: Arc<windows::Requests>,
 }
 
 #[derive(Default, Clone)]
@@ -199,9 +200,14 @@ impl Sessions {
                 policy,
                 asset,
                 bytes,
+                requests: Arc::default(),
             },
         );
         Some(format!("/hls/{viewer}/{version}/master.m3u8"))
+    }
+
+    pub fn progress(&self, viewer: u64, position: u64) -> Option<(String, Option<u8>)> {
+        self.0.lock().unwrap().get(&viewer)?.requests.at(position)
     }
 
     pub fn remove(&self, viewer: u64) {
@@ -288,7 +294,7 @@ impl Subscription {
         };
         // Check the subscription's track allowlist before spending any CPU.
         if asset.on_demand() && !windows::complete(asset, track) {
-            let data = windows::read(asset.clone(), track, file)
+            let data = windows::read(asset.clone(), track, file, &self.requests)
                 .await
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
                 .ok_or(StatusCode::NOT_FOUND)?;

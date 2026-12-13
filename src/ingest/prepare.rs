@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{FileExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -65,6 +65,14 @@ pub fn init(reserve_mb: Option<u64>) -> Result<()> {
 }
 
 fn run_tool(cmd: &mut Command, timeout: u64) -> Result<Vec<u8>> {
+    monitor(cmd, timeout, None)
+}
+
+fn monitor(
+    cmd: &mut Command,
+    timeout: u64,
+    progress: Option<(&windows::Progress, u64)>,
+) -> Result<Vec<u8>> {
     let mut out = tempfile::tempfile_in(".watch-party/work")?;
     let mut child = cmd
         .stdin(Stdio::null())
@@ -72,9 +80,23 @@ fn run_tool(cmd: &mut Command, timeout: u64) -> Result<Vec<u8>> {
         .stdout(out.try_clone()?)
         .spawn()?;
     let start = std::time::Instant::now();
+    let interval = if progress.is_some() {
+        Duration::from_millis(200)
+    } else {
+        Duration::from_secs(1)
+    };
     let status = loop {
-        if let Some(status) = child.wait_timeout(Duration::from_secs(1))? {
+        if let Some(status) = child.wait_timeout(interval)? {
             break status;
+        }
+        if let Some((job, duration)) = progress {
+            // Read only the latest records without moving the worker's shared file offset.
+            let mut tail = [0; 2048];
+            if let Ok(meta) = out.metadata()
+                && let Ok(n) = out.read_at(&mut tail, meta.len().saturating_sub(2048))
+            {
+                job.observe(&tail[..n], duration);
+            }
         }
         if start.elapsed().as_secs() >= timeout || !space_for(0) {
             let _ = child.kill();
@@ -180,8 +202,16 @@ pub fn run(mut asset: Asset, job: Job, library: &Library) -> std::result::Result
             let track = match inspect(&dest, &name, w, h, asset.duration) {
                 Ok(existing) => existing,
                 Err(_) => {
-                    encode(&asset, tmp.path(), &name, (w, h, rate), 0, asset.duration)
-                        .map_err(|_| "Encoding failed. Check FFmpeg and free space, then retry.")?;
+                    encode(
+                        &asset,
+                        tmp.path(),
+                        &name,
+                        (w, h, rate),
+                        0,
+                        asset.duration,
+                        None,
+                    )
+                    .map_err(|_| "Encoding failed. Check FFmpeg and free space, then retry.")?;
                     seal(tmp.path())
                         .map_err(|_| "Cannot record segment sizes. Check cache space.")?;
                     let track = inspect(tmp.path(), &name, w, h, asset.duration)
@@ -386,8 +416,12 @@ fn encode(
     (w, h, rate): (u32, u32, u32),
     start_ms: u64,
     duration_ms: u64,
+    progress: Option<&windows::Progress>,
 ) -> Result<()> {
     let mut cmd = ffmpeg(asset, dir, start_ms)?;
+    if progress.is_some() {
+        cmd.args(["-progress", "pipe:1", "-stats_period", "0.2", "-nostats"]);
+    }
     let audio = name == "audio";
     let mut seconds = duration_ms as f64 / 1000.;
     if audio {
@@ -487,7 +521,14 @@ fn encode(
     ])
     .arg(sandbox::output(dir).join("%d.m4s"))
     .arg(sandbox::output(dir).join("index.m3u8"));
-    run_tool(&mut cmd, if asset.on_demand() { 60 } else { 7200 })?;
+    monitor(
+        &mut cmd,
+        if asset.on_demand() { 60 } else { 7200 },
+        progress.map(|job| (job, duration_ms)),
+    )?;
+    if let Some(job) = progress {
+        job.finish();
+    }
     sandbox::validate(dir)?;
     if !audio {
         let playlist = dir.join("index.m3u8");

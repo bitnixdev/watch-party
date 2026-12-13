@@ -7,7 +7,10 @@ use std::{
     fmt::Write,
     fs,
     path::PathBuf,
-    sync::{Arc, LazyLock, Mutex, Weak},
+    sync::{
+        Arc, LazyLock, Mutex, Weak,
+        atomic::{AtomicU8, Ordering},
+    },
 };
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
@@ -180,7 +183,7 @@ impl Window {
         })
     }
 
-    fn generate(&self, asset: &Asset) -> Result<()> {
+    fn generate(&self, asset: &Asset, progress: &Progress) -> Result<()> {
         if !super::space_for(0) {
             return Err("cache space reserve reached".into());
         }
@@ -219,7 +222,15 @@ impl Window {
                 0
             };
             let seek = self.start - lead;
-            super::encode(asset, dir, &self.name, (w, h, rate), seek, duration + lead)?;
+            super::encode(
+                asset,
+                dir,
+                &self.name,
+                (w, h, rate),
+                seek,
+                duration + lead,
+                Some(progress),
+            )?;
             super::seal(dir)?;
             super::inspect(dir, &self.name, w, h, duration + lead)?;
             let skip = lead / SEGMENT_MS;
@@ -301,11 +312,107 @@ fn rebase(data: &mut [u8], seek_ms: u64, index: u64) -> Result<()> {
     Ok(())
 }
 
-type Locks = HashMap<PathBuf, Weak<AsyncMutex<()>>>;
+const CHECKING: u8 = 254;
+const QUEUED: u8 = 255;
+pub(super) struct Progress(AtomicU8);
+
+impl Progress {
+    pub(super) fn observe(&self, data: &[u8], duration_ms: u64) {
+        // The final record may be torn; ignore it until its newline arrives.
+        if let Some(us) = data.rsplit(|&c| c == b'\n').skip(1).find_map(|line| {
+            std::str::from_utf8(line.strip_prefix(b"out_time_us=")?)
+                .ok()?
+                .parse::<u64>()
+                .ok()
+        }) {
+            self.0.fetch_max(
+                (us / (duration_ms.max(1) * 10)).min(99) as u8,
+                Ordering::Relaxed,
+            );
+        }
+    }
+    pub(super) fn finish(&self) {
+        self.0.store(100, Ordering::Relaxed);
+    }
+}
+
+struct Work {
+    lock: Arc<AsyncMutex<()>>,
+    progress: Progress,
+}
+
+// A subscription can only observe windows its authorized media requests
+// actually touched. Weak references don't extend job or cache lifetimes.
+#[derive(Default)]
+pub struct Requests(Mutex<HashMap<(String, u64), Weak<Work>>>);
+impl Requests {
+    fn track(&self, window: &Window, work: &Arc<Work>) {
+        let mut requests = self.0.lock().unwrap();
+        requests.retain(|_, w| w.strong_count() != 0);
+        requests.insert((window.name.clone(), window.start), Arc::downgrade(work));
+    }
+    pub fn at(&self, position: u64) -> Option<(String, Option<u8>)> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|((name, start), weak)| {
+                let span = if name == "audio" {
+                    WINDOW_MS
+                } else {
+                    SEGMENT_MS
+                };
+                if !(*start..*start + span).contains(&position) {
+                    return None;
+                }
+                let value = weak.upgrade()?.progress.0.load(Ordering::Relaxed);
+                (value != CHECKING).then(|| (name.clone(), (value != QUEUED).then_some(value)))
+            })
+            .min_by_key(|(name, _)| name == "audio")
+    }
+}
+
+#[test]
+fn seek_progress_is_scoped_to_the_requested_window() {
+    let requests = Requests::default();
+    let work = Arc::new(Work {
+        lock: Arc::default(),
+        progress: Progress(AtomicU8::new(QUEUED)),
+    });
+    requests.track(
+        &Window {
+            dir: PathBuf::new(),
+            name: "240".into(),
+            start: 92000,
+            file: "0.m4s".into(),
+        },
+        &work,
+    );
+    assert_eq!(requests.at(95000), Some(("240".into(), None)));
+    assert_eq!(requests.at(96000), None);
+    assert_eq!(Requests::default().at(95000), None);
+    work.progress.0.store(0, Ordering::Relaxed);
+    work.progress.observe(
+        b"out_time_us=N/A\nout_time_us=1500000\nout_time_us=300000",
+        4000,
+    );
+    assert_eq!(requests.at(95000), Some(("240".into(), Some(37))));
+    work.progress.observe(b"out_time_us=9000000\n", 4000);
+    assert_eq!(requests.at(95000), Some(("240".into(), Some(99))));
+    drop(work);
+    assert_eq!(requests.at(95000), None);
+}
+
+type Locks = HashMap<PathBuf, Weak<Work>>;
 static LOCKS: LazyLock<Mutex<Locks>> = LazyLock::new(Mutex::default);
 static ENCODERS: Semaphore = Semaphore::const_new(2);
 
-pub async fn read(asset: Arc<Asset>, name: &str, file: &str) -> Result<Option<Vec<u8>>> {
+pub async fn read(
+    asset: Arc<Asset>,
+    name: &str,
+    file: &str,
+    requests: &Requests,
+) -> Result<Option<Vec<u8>>> {
     if file == "index.m3u8" {
         return Ok(Some(playlist(asset.duration, name == "audio", asset.fps)));
     }
@@ -316,28 +423,36 @@ pub async fn read(asset: Arc<Asset>, name: &str, file: &str) -> Result<Option<Ve
         return Ok(None);
     };
     let path = window.dir.join(&window.file);
-    let lock = {
+    let work = {
         let mut locks = LOCKS.lock().unwrap();
         locks.retain(|_, weak| weak.strong_count() != 0);
         let entry = locks.entry(window.dir.clone()).or_default();
         entry.upgrade().unwrap_or_else(|| {
-            let lock = Arc::new(AsyncMutex::new(()));
+            let lock = Arc::new(Work {
+                lock: Arc::new(AsyncMutex::new(())),
+                progress: Progress(AtomicU8::new(CHECKING)),
+            });
             *entry = Arc::downgrade(&lock);
             lock
         })
     };
-    let guard = lock.lock_owned().await;
+    if file.ends_with(".m4s") {
+        requests.track(&window, &work);
+    }
+    let guard = work.lock.clone().lock_owned().await;
     if let Ok(data) = tokio::fs::read(&path).await
         && !data.is_empty()
     {
         return Ok(Some(data));
     }
+    work.progress.0.store(QUEUED, Ordering::Relaxed);
     let slot = ENCODERS.acquire().await?;
     tokio::task::spawn_blocking(move || {
         // Cancellation of an HTTP request must not release either lock while
         // FFmpeg is running or another viewer could publish the same window.
         let (_guard, _slot) = (guard, slot);
-        if let Err(error) = window.generate(&asset) {
+        work.progress.0.store(0, Ordering::Relaxed);
+        if let Err(error) = window.generate(&asset, &work.progress) {
             eprintln!("HLS {} at {} ms: {error}", window.name, window.start);
             return Err(error);
         }

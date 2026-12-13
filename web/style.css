@@ -44,6 +44,17 @@ video { display: block; width: 100%; height: 100%; object-fit: contain; }
 #ink { position: absolute; inset: 0; margin: auto; pointer-events: none; }
 #ink.drawing { touch-action: none; pointer-events: auto; cursor: crosshair; }
 #audio { position: absolute; inset: 0; display: grid; place-items: center; background: #19242c; font-size: 24px; color: var(--accent); }
+#loading {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  pointer-events: none; width: min(270px, 92%); padding: 14px 18px;
+  display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center;
+  background: #0b1014ed; border-radius: 10px; color: var(--ink);
+  font-size: 13px; font-variant-numeric: tabular-nums;
+}
+#loading strong, #loading progress { grid-column: 1 / -1; }
+#loading strong { font-size: 16px; }
+#loading progress { width: 100%; height: 8px; accent-color: var(--accent); }
+#loading span, #loading small { font-size: inherit; color: var(--muted); }
 #prompt {
   grid-area: 1 / 1; z-index: 1; place-self: center; max-height: 100%; overflow: auto;
   text-align: center; text-wrap: balance; overflow-wrap: anywhere;
@@ -57,7 +68,7 @@ footer {
   padding: 2px var(--edge) max(9px, env(safe-area-inset-bottom));
   transition: opacity 180ms ease-out;
 }
-.watching.idle:not(.queue-open, :has(:focus-visible, #draw[aria-pressed=true], #notice:not(:empty), :popover-open)) footer:not(:hover) { opacity: .24; }
+.watching.idle:not(.queue-open, :has(:focus-visible, #loading:not([hidden]), #draw[aria-pressed=true], #notice:not(:empty), :popover-open)) footer:not(:hover) { opacity: .24; }
 footer:hover, footer:focus-within { transition: none; }
 #seek { width: 100%; min-width: 0; margin: 0; height: var(--rail); cursor: pointer; }
 time, #viewer-count { font-size: 13px; white-space: nowrap; }

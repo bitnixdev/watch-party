@@ -89,7 +89,7 @@ document.addEventListener("keydown", e => {
     queueToggle.focus();
   }
 });
-type Intent = { op: string; data: string; playback?: {entry: Room["entry"]; sent:boolean; desired:boolean}; link?: string; lastSent: number };
+type Intent = { seekTo?: number; op: string; data: string; playback?: {entry: Room["entry"]; sent:boolean; desired:boolean}; link?: string; lastSent: number };
 const pending = new Map<string, Intent>();
 let autoplayMuted = false;
 video.preservesPitch = true;
@@ -122,6 +122,7 @@ function command(action: string, args: { source?:string; forward?:boolean; id?:n
     const sent = action === "play";
     intent.playback = {entry:room.entry,sent,desired:sent};
   }
+  if (action === "seek") intent.seekTo = args.position;
   pending.set(key, intent);
   transmit(intent);
   render();
@@ -168,6 +169,9 @@ function connect() {
         if (delivery.accept(msg.id,msg.url)) startWatching();
         render();
         break;
+      case "seek_status":
+        if (waiting && waiting.request === msg.request) waiting.job = msg.job;
+        break;
       case "pong": {
         const received = performance.now();
         sentBytes = msg.bytes;
@@ -183,6 +187,7 @@ function connect() {
           if (intent.op === msg.op) {
             link = intent.link;
             pending.delete(key);
+            if (!msg.ok && intent.seekTo !== undefined) clearWaiting();
             // The server sends the authoritative snapshot before its ack.
             // Coalesce any intervening toggles into at most one follow-up.
             const toggle = intent.playback;
@@ -250,7 +255,10 @@ function receive(next: Snapshot) {
     delivery.reset();
     requestPolicy();
   }
-  if (reset) aligning = true;
+  if (reset) {
+    aligning = true;
+    if (changed || pending.get("transport")?.seekTo === undefined) clearWaiting();
+  }
   const wasActive = active;
   active = next.active.includes(viewer);
   if (wasActive && !active && joined) {
@@ -318,14 +326,64 @@ function startVideo() {
   }).finally(() => { starting = false; });
 }
 
+const loading = el("#loading");
+const meter = el<HTMLProgressElement>("#loading progress");
+let request = 0;
+let waiting: {
+  position:number; since:number; request:number; poll:number;
+  job?: [string,number|null] | null;
+} | undefined;
+
+function clearWaiting() {
+  waiting = undefined;
+  loading.hidden = true;
+}
+
+// Measure the local decoder, never gate the shared clock on this feedback.
+function feedback(position:number, seeking:boolean, running:boolean) {
+  // A paused native player may defer initial loading until a gesture.
+  // Only report a paused wait once a seek has actually started.
+  const jumping = seeking || video.seeking;
+  const loadingMedia = running && !video.ended && (aligning || video.readyState < 3);
+  if (!jumping && !loadingMedia && (!waiting || video.readyState >= 2 || video.ended)) {
+    clearWaiting();
+    return;
+  }
+  const now = performance.now();
+  if (!waiting) {
+    waiting = {position:Math.round(position), since:now, request:++request, poll:0};
+    const label = jumping || (aligning && position > 0) ? "Seeking to " : "Loading at ";
+    el("#loading strong").textContent = label + stamp(position);
+  }
+  const elapsed = now - waiting.since;
+  if (elapsed < 200) return; // No flash for a buffered seek.
+  loading.hidden = false;
+  if (!seeking && now >= waiting.poll) {
+    send({type:"seek_status",request:waiting.request,position:waiting.position});
+    waiting.poll = now + 350;
+  }
+  const [track, percent] = waiting.job ?? [];
+  let phase = seeking ? "Sending seek…" : "Buffering…";
+  if (track) {
+    const media = track === "audio" ? "audio" : track + "p";
+    phase = percent === null ? "Waiting for encoder…" : percent === 100 ? "Finishing " + media + "…"
+      : "Encoding " + media + (percent ? " · " + percent + "%" : "…");
+  }
+  if (percent) meter.value = percent;
+  else meter.removeAttribute("value");
+  el("#loading span").textContent = phase;
+  el("#loading small").textContent = (elapsed / 1000).toFixed(1) + "s";
+}
+
 function sync() {
   if (!state) return;
   const { room, anchor } = state;
   const now = clock.now(performance.now());
   const position = target(state);
-  if (!scrub) seek.value = String(position);
-  el("time").textContent = stamp(scrub ? seek.valueAsNumber : position) + " / " + stamp(duration);
-  el("#estimate").textContent = delivery.estimate(position, duration);
+  const seekTo = pending.get("transport")?.seekTo;
+  if (!scrub) seek.value = String(seekTo ?? position);
+  el("time").textContent = stamp(scrub ? seek.valueAsNumber : seekTo ?? position) + " / " + stamp(duration);
+  el("#estimate").textContent = delivery.estimate(seekTo ?? position, duration);
   el("#usage").textContent = joined ? (sentBytes / 1e6).toFixed(2) + " MB served this connection · excludes network overhead" : "";
   if (!joined || !active || !playable() || !delivery.available || now === null) {
     if (!room.entry) video.pause();
@@ -336,6 +394,7 @@ function sync() {
   const intent = pending.get("transport")?.playback;
   const optimistic = intent?.entry === room.entry && intent.desired !== room.playing;
   const running = optimistic ? intent.desired : anchor !== null && now >= anchor;
+  feedback(seekTo ?? position, seekTo !== undefined, running);
   if (optimistic) {
     if (running && video.paused && !video.ended) startVideo();
     if (!running && !video.paused) video.pause();
@@ -386,6 +445,7 @@ function exitPlayback(reason = "") {
 
 quality.onchange = () => {
   if (!quality.value) return;
+  clearWaiting();
   if (!joined) showQueue(false);
   stopped = false;
   notice.textContent = "";
@@ -500,7 +560,7 @@ seek.oninput = () => {
 };
 seek.onchange = () => {
   preview.hidden = true;
-  command("seek", { position: seek.valueAsNumber }, scrub);
+  if (command("seek", { position: seek.valueAsNumber }, scrub)) clearWaiting();
   scrub = undefined;
 };
 seek.onpointercancel = () => { scrub = undefined; preview.hidden = true; };
@@ -651,6 +711,7 @@ function render() {
   const preparing = !empty && (!playable() || unavailable);
   el("#prompt").hidden = joined && !empty && !preparing;
   video.hidden = !joined || empty || preparing;
+  if (video.hidden || !active || !delivery.available) clearWaiting();
   el("#prompt").textContent = !room ? "Connecting…" : empty ? "Open the playlist to add a video" :
     current()?.title ?? "Test clip " + room.entry;
   if (preparing) el("#prompt").textContent = unavailable ? "No stream available at this data limit" : current()?.error || current()?.stage || "Preparing…";

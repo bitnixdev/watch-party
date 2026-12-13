@@ -1,7 +1,7 @@
 // Real HLS, no provider network. The long fixture must not trigger a full encode.
 import { chromium, webkit } from "playwright-core";
 import assert from "node:assert/strict";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { launch, cleanup, dir, url } from "./server";
 
@@ -15,6 +15,16 @@ try {
     "-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","180","-c:v","libx264","-threads","4",
     "-preset","ultrafast","-g","60","-c:a","aac",video],{stderr:"inherit"});
   assert.equal(await generate.exited,0);
+  // Slow only the cold video window at 1:35. Exercise real FFmpeg progress,
+  // not a synthetic spinner or a mocked WebSocket response.
+  const ffmpeg = Bun.which("ffmpeg")!;
+  await writeFile(join(dir,"ffmpeg"),`#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args.includes("-ss") && args[args.indexOf("-ss")+1]==="92" && args.includes("-c:v"))
+  args.splice(args.indexOf("-i"),0,"-readrate","1.6");
+process.exit(Bun.spawnSync([${JSON.stringify(ffmpeg)},...args],{stdout:"inherit",stderr:"inherit"}).exitCode);
+`,{mode:0o755});
+  process.env.PATH = dir+":"+process.env.PATH;
   process.env.WATCH_LIBRARY = library;
   proc = await launch();
   const p = await browser.newPage();
@@ -46,11 +56,28 @@ try {
       el.dispatchEvent(new Event("input"));
       el.dispatchEvent(new Event("change"));
     },ms);
+    if (ms === 95000) {
+      await p.waitForSelector("#loading:visible progress[value]");
+      const status = await p.innerText("#loading");
+      assert.match(status,/Seeking to 1:35/);
+      assert.match(status,/Encoding \d+p · \d+%/);
+      await p.waitForSelector("#loading",{state:"hidden"});
+      assert(await p.evaluate(()=>{
+        const v = document.querySelector("video")!;
+        return v.paused && !v.seeking && v.readyState>=2 && Math.abs(v.currentTime-95)<0.1;
+      }));
+      return;
+    }
     await p.waitForFunction(ms=>{
       const v=document.querySelector("video")!;
       return !v.paused && v.currentTime*1000 > ms+200 && v.currentTime*1000 < ms+4000;
     },ms);
   }
+  await p.click(".play");
+  await p.waitForSelector("#seek:enabled");
+  await seek(95000);
+  await p.click(".play");
+  await p.waitForSelector("#seek:enabled");
   await seek(127000);
   await p.waitForFunction(()=>document.querySelector("video")!.currentTime>129);
   await seek(7000);

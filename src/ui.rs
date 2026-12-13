@@ -445,6 +445,22 @@ struct Bar {
 }
 
 #[derive(Element)]
+struct Loading {
+    #[el(strong, role = "status")]
+    destination: (),
+    #[el(
+        progress,
+        max = "100",
+        bluth::attr::custom("aria-label", "Media preparation")
+    )]
+    progress: (),
+    #[el(span)]
+    phase: (),
+    #[el(small)]
+    elapsed: (),
+}
+
+#[derive(Element)]
 struct Stage {
     #[el(
         video,
@@ -461,6 +477,8 @@ struct Stage {
     #[el(span, id = "audio", hidden = true)]
     #[default("Audio only")]
     audio: &'static str,
+    #[el(div, id = "loading", hidden = true)]
+    loading: Loading,
 }
 
 #[derive(Element)]
@@ -671,6 +689,12 @@ pub async fn page() -> impl IntoResponse {
             video: (),
             ink: (),
             audio: "Audio only",
+            loading: Loading {
+                destination: (),
+                progress: (),
+                phase: (),
+                elapsed: (),
+            },
         },
         prompt: "Connecting…",
         footer: Transport {
