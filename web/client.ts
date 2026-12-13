@@ -854,6 +854,15 @@ for (const event of ["waiting","canplay","seeked","playing","pause","ended","loa
   video.addEventListener(event, sync);
 }
 video.onerror = () => { if (joined) exitPlayback("Could not load the clip. Press Play to retry."); };
+// Compare against the whole player, not the stage that grows when the bar hides.
+const player = el("main");
+function measureVideo() {
+  document.body.classList.toggle("fills-height", video.videoWidth > 0 &&
+    video.videoHeight * player.clientWidth >= video.videoWidth * player.clientHeight);
+}
+new ResizeObserver(measureVideo).observe(player);
+for (const event of ["loadedmetadata","resize","emptied"]) video.addEventListener(event, measureVideo);
+
 // Capture activity even when a canvas, native control or dialog consumes it.
 // Only moving video can dim. A paused or stalled player must remain usable.
 let idle: ReturnType<typeof setTimeout>;

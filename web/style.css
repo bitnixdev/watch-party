@@ -75,7 +75,15 @@ footer {
   padding: 2px var(--edge) max(9px, env(safe-area-inset-bottom));
   transition: opacity 180ms ease-out;
 }
-.watching.idle:not(.queue-open, :has(:focus-visible, #loading:not([hidden]), #draw[aria-pressed=true], #notice:not(:empty), #playback-toast:not(:empty), :popover-open)) footer:not(:hover) { opacity: .24; }
+.watching.idle:not(.queue-open, :has(:focus-visible, #loading:not([hidden]), #draw[aria-pressed=true], #notice:not(:empty), #playback-toast:not(:empty), :popover-open)) {
+  & footer:not(:hover) { opacity: .24; }
+  @media (pointer: coarse) {
+    /* Leave the grid without removing keyboard access. Touch hover can stick. */
+    &.fills-height footer {
+      position: fixed; inset: auto 0 0; opacity: 0; pointer-events: none;
+    }
+  }
+}
 footer:hover, footer:focus-within { transition: none; }
 #seek { width: 100%; min-width: 0; margin: 0; height: var(--rail); cursor: pointer; }
 time, #viewer-count { font-size: 13px; white-space: nowrap; }

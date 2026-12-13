@@ -139,6 +139,15 @@ try {
   assert(Math.abs(positions[0]-positions[1])<0.25);
   assert.deepEqual(a.commands,[]);
   assert.deepEqual(b.commands,["play"]);
+  // The same clip can use the full landscape height, but not the portrait height.
+  await slow.waitForFunction(() => document.querySelector("video")!.clientHeight === innerHeight);
+  await fast.waitForSelector("body.idle");
+  assert(await fast.evaluate(() => document.querySelector("video")!.clientHeight < innerHeight));
+  await slow.tap("video");
+  assert(await slow.evaluate(() => {
+    const video = document.querySelector("video")!;
+    return !video.paused && video.clientHeight < innerHeight;
+  }));
   await chooseQuality(slow,"audio");
   await playing(slow,true);
   const audioMaster=a.requests.findLast(p=>p.endsWith("master.m3u8"))!;
@@ -148,6 +157,15 @@ try {
   assert.equal(await fast.getAttribute("#quality","value"),"144");
   await fast.tap(".play");
   await playing(fast,false);
+  await fast.setViewportSize({width:844,height:390});
+  await fast.waitForFunction(() => document.querySelector("video")!.clientHeight === innerHeight);
+  await slow.waitForSelector("body.idle");
+  assert(await slow.evaluate(() => document.querySelector("video")!.clientHeight < innerHeight));
+  await slow.tap(".play");
+  await fast.waitForFunction(() => {
+    const video = document.querySelector("video")!;
+    return video.paused && video.clientHeight < innerHeight;
+  });
   console.log("Touch layout, saved ceiling, cap enforcement and local quality switching passed");
 } finally {
   await Promise.all([chrome.close(),safari.close()]);
