@@ -314,21 +314,6 @@ struct Tools {
     )]
     draw: Icon,
     #[el(
-        input,
-        type = "color",
-        id = "ink-color",
-        title = "Ink color",
-        bluth::attr::custom("aria-label", "Ink color"),
-        hidden = true
-    )]
-    color: (),
-    #[el(label, id = "keep-label", hidden = true)]
-    keep: KeepInk,
-    #[el(button, id = "clear-mine", hidden = true)]
-    mine: &'static str,
-    #[el(button, id = "clear", hidden = true)]
-    clear: &'static str,
-    #[el(
         button,
         id = "toggle-queue",
         title = "Playlist",
@@ -337,14 +322,31 @@ struct Tools {
         bluth::attr::custom("aria-expanded", "false")
     )]
     queue: Icon,
+}
+
+#[derive(Element)]
+struct Palette {
     #[el(
         button,
-        id = "more",
-        title = "Viewer settings",
-        bluth::attr::custom("aria-label", "Viewer settings"),
-        bluth::attr::custom("popovertarget", "settings")
+        id = "grip",
+        title = "Move palette",
+        bluth::attr::custom("aria-label", "Move palette with arrow keys")
     )]
-    more: Icon,
+    grip: Icon,
+    #[el(
+        input,
+        type = "color",
+        id = "ink-color",
+        title = "Ink color",
+        bluth::attr::custom("aria-label", "Ink color")
+    )]
+    color: (),
+    #[el(label, id = "keep-label")]
+    keep: KeepInk,
+    #[el(button, id = "clear-mine")]
+    mine: &'static str,
+    #[el(button, id = "clear")]
+    clear: &'static str,
 }
 
 #[derive(Element)]
@@ -389,12 +391,31 @@ struct Transport {
     preview: (),
     #[el(time, id = "time")]
     time: (),
-    #[el(span, id = "viewer-count", role = "img", hidden = true)]
+    #[el(
+        button,
+        id = "viewer-count",
+        bluth::attr::custom("popovertarget", "settings"),
+        hidden = true
+    )]
     viewers: ViewerCount,
     #[el(div, class = "bar")]
     bar: Bar,
     #[el(div, id = "settings", bluth::attr::custom("popover", "auto"))]
     settings: Settings,
+    #[el(
+        div,
+        id = "qualities",
+        bluth::attr::custom("popover", "auto"),
+        role = "group",
+        bluth::attr::custom("aria-label", "Quality and estimated data usage")
+    )]
+    qualities: Vec<Quality>,
+    #[el(
+        dialog,
+        id = "identity",
+        bluth::attr::custom("aria-labelledby", "name-label")
+    )]
+    identity: Identity,
 }
 
 #[derive(Element)]
@@ -438,8 +459,14 @@ struct Bar {
     now_playing: NowPlaying,
     #[el(p, id = "notice", role = "alert")]
     notice: (),
-    #[el(div, id = "limit")]
-    limit: Limit,
+    #[el(
+        button,
+        id = "quality",
+        disabled = true,
+        title = "Video quality",
+        bluth::attr::custom("popovertarget", "qualities")
+    )]
+    quality: &'static str,
     #[el]
     tools: Tools,
 }
@@ -482,6 +509,8 @@ struct Stage {
         bluth::attr::custom("aria-label", "Shared video drawings")
     )]
     ink: (),
+    #[el(div, id = "palette", hidden = true)]
+    palette: Palette,
     #[el(span, id = "audio", hidden = true)]
     #[default("Audio only")]
     audio: &'static str,
@@ -490,20 +519,14 @@ struct Stage {
 }
 
 #[derive(Element)]
-struct Limit {
-    #[el(label, for = "quality")]
-    label: &'static str,
-    #[el(select, id = "quality")]
-    quality: Vec<Quality>,
-}
-
-#[derive(Element)]
-#[el(option)]
+#[el(button)]
 struct Quality {
     #[attr(value)]
     id: &'static str,
-    #[el]
+    #[el(span)]
     label: &'static str,
+    #[el(small)]
+    estimate: (),
 }
 
 #[derive(Element)]
@@ -527,7 +550,27 @@ struct ViewerTable {
 
 #[derive(Element)]
 struct Settings {
-    #[el(label, for = "display-name")]
+    #[el(span, id = "presence")]
+    presence: &'static str,
+    #[el(
+        table,
+        id = "viewer-stats",
+        bluth::attr::custom("aria-label", "Viewer timing")
+    )]
+    stats: ViewerTable,
+    #[el(button, id = "edit-name")]
+    edit: &'static str,
+}
+
+#[derive(Element)]
+struct Identity {
+    #[el(form)]
+    form: NameForm,
+}
+
+#[derive(Element)]
+struct NameForm {
+    #[el(label, id = "name-label", for = "display-name")]
     label: &'static str,
     #[el(
         input,
@@ -542,22 +585,8 @@ struct Settings {
         bluth::attr::custom("maxlength", "24")
     )]
     name: (),
-    #[el(span, id = "presence")]
-    presence: &'static str,
-    #[el(
-        table,
-        id = "viewer-stats",
-        bluth::attr::custom("aria-label", "Viewer timing")
-    )]
-    stats: ViewerTable,
-    #[el(p, id = "estimate")]
-    estimate: (),
-    #[el(p, id = "usage")]
-    usage: (),
-    #[el(button, id = "leave", hidden = true)]
-    leave: &'static str,
-    #[el(button, id = "logout", hidden = true)]
-    logout: &'static str,
+    #[el(button, type = "submit")]
+    save: &'static str,
 }
 
 #[derive(Element)]
@@ -696,6 +725,16 @@ pub async fn page() -> impl IntoResponse {
         stage: Stage {
             video: (),
             ink: (),
+            palette: Palette {
+                grip: icon("M9 5v1m6-1v1M9 12v1m6-1v1M9 19v1m6-1v1"),
+                color: (),
+                keep: KeepInk {
+                    switch: (),
+                    label: "Keep ink",
+                },
+                mine: "Clear mine",
+                clear: "Clear all",
+            },
             audio: "Audio only",
             loading: Loading {
                 destination: (),
@@ -733,40 +772,37 @@ pub async fn page() -> impl IntoResponse {
                     playback_toast: (),
                 },
                 notice: (),
-                limit: Limit {
-                    label: "Data limit",
-                    quality: [
-                        ("audio", "Audio"),
-                        ("144", "144p"),
-                        ("240", "240p"),
-                        ("360", "360p"),
-                        ("480", "480p"),
-                        ("720", "720p"),
-                        ("1080", "1080p"),
-                        ("auto", "Auto"),
-                    ]
-                    .into_iter()
-                    .map(|(id, label)| Quality { id, label })
-                    .collect(),
-                },
+                quality: "Auto",
                 tools: Tools {
                     draw: icon("M4 16L16 4Q18 2 20 4T20 8L8 20L3 21ZM14 6L18 10"),
-                    color: (),
-                    keep: KeepInk {
-                        switch: (),
-                        label: "Keep ink",
-                    },
-                    mine: "Clear mine",
-                    clear: "Clear all",
                     queue: icon("M3 5H21M3 12H11M3 19H11M16 10L22 15L16 20Z"),
-                    more: icon(
-                        "M5 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0M13 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0M21 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0",
-                    ),
+                },
+            },
+            qualities: [
+                ("audio", "Audio"),
+                ("144", "144p"),
+                ("240", "240p"),
+                ("360", "360p"),
+                ("480", "480p"),
+                ("720", "720p"),
+                ("1080", "1080p"),
+                ("auto", "Auto"),
+            ]
+            .into_iter()
+            .map(|(id, label)| Quality {
+                id,
+                label,
+                estimate: (),
+            })
+            .collect(),
+            identity: Identity {
+                form: NameForm {
+                    label: "What’s your name?",
+                    name: (),
+                    save: "Continue",
                 },
             },
             settings: Settings {
-                label: "Display name",
-                name: (),
                 presence: "Connecting…",
                 stats: ViewerTable {
                     head: StatHeadings {
@@ -776,10 +812,7 @@ pub async fn page() -> impl IntoResponse {
                     },
                     body: (),
                 },
-                estimate: (),
-                usage: (),
-                leave: "Leave playback",
-                logout: "Sign out",
+                edit: "Edit name",
             },
         },
     };

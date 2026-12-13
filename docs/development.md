@@ -36,6 +36,6 @@ Each browser check starts its own temporary room on an ephemeral loopback port. 
 
 ## Playback diagnostics
 
-Estimates use encoded sizes including audio, not the planning bitrates in the [design](design.md#metered-playback). The counter shows HLS response body bytes served on this WebSocket connection, including playlists, ranges and retries, refreshed on clock pings. It resets on reconnect and excludes scripts, network overhead and other traffic. Canceled requests may count bytes handed to HTTP but not received. Native players can buffer more than hls.js. Neither figure is a billing guarantee.
+Estimates use encoded sizes including audio, not the planning bitrates in the [design](design.md#metered-playback). The server counts HLS response body bytes per WebSocket connection, including playlists, ranges and retries, refreshed on clock pings. It resets on reconnect and excludes scripts, network overhead and other traffic. Canceled requests may count bytes handed to HTTP but not received. Native players can buffer more than hls.js. Neither figure is a billing guarantee.
 
 The demo uses same-origin WebSocket commands and full snapshots with one SQLite WAL writer. The server clock advances the queue. Slow actions show a pending state. The browser retries unacknowledged operations after three seconds or on reconnect with the **same ID and arguments**. The writer persists success or rejection, so late retries cannot repeat an edit or make an earlier rejection succeed. An intentional new Add after confirmation creates another occurrence.

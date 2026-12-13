@@ -2,7 +2,7 @@ import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { mkdir, readdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { launch, cleanup, dir, url } from "./server";
+import { identify, launch, cleanup, dir, url } from "./server";
 
 const library=join(dir,"library");
 const managed=join(dir,".watch-party");
@@ -33,6 +33,7 @@ try {
   process.env.WATCH_LIBRARY=library;
   proc=await launch();
   await page.goto(url);
+  await identify(page);
   await page.click("#toggle-queue");
   await page.waitForSelector("#sources:not([hidden])");
   assert.equal(await page.locator("#source").count(),0);
@@ -85,8 +86,6 @@ try {
   await page.keyboard.press("Escape");
   assert(await page.locator("#picker").isHidden());
   assert(await page.locator("#playlist").isVisible());
-  await page.click("#more");
-  await page.click("#leave");
   await page.locator('[aria-label="Remove Motion"]').first().click();
   await page.locator('[aria-label="Remove Motion"]').first().click();
   await page.click("#recent");

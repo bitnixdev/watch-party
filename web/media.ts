@@ -6,43 +6,64 @@ export class Delivery {
   private source?: string;
   private cues?: Promise<{ start:number; end:number; url:string; x:number; y:number }[]>;
   private previewAbort?: AbortController;
-  private policies: Policy[] = [];
   private version = 0;
 
-  constructor(readonly video: HTMLVideoElement, readonly select: HTMLSelectElement,
+  private choices = Array.from(document.querySelectorAll<HTMLButtonElement>("#qualities button"));
+
+  constructor(readonly video: HTMLVideoElement, readonly select: HTMLButtonElement,
               private error: (message: string) => void) {
-    const auto = select.querySelector<HTMLOptionElement>('option[value="auto"]')!;
+    let saved = "";
+    try { saved = localStorage.getItem("quality") || saved; } catch {}
+    const { connection } = navigator as Navigator & {connection?: {saveData?: boolean}};
+    select.value = this.choices.some(b => b.value === saved) ? saved : connection?.saveData ? "240" : "auto";
     const updateQuality = () => {
-      const height = select.value === "auto" && video.videoHeight;
-      auto.text = height ? `Auto (${height}p)` : "Auto";
+      for (const choice of this.choices) {
+        const selected = choice.value === select.value;
+        choice.ariaPressed = String(selected);
+        const label = choice.querySelector("span")!;
+        if (choice.value === "auto") {
+          label.textContent = selected && video.videoHeight ? `Auto (${video.videoHeight}p)` : "Auto";
+        }
+        if (selected) {
+          select.textContent = label.textContent;
+          select.ariaLabel = "Video quality: " + label.textContent;
+        }
+      }
     };
     for (const event of ["loadedmetadata", "resize", "emptied"])
       video.addEventListener(event, updateQuality);
-
-    let saved = "";
-    try { saved = localStorage.getItem("quality") || saved; } catch {}
-    select.value = saved;
-    if (!select.value) {
-      const { connection } = navigator as Navigator & {connection?: {saveData?: boolean}};
-      select.value = connection?.saveData ? "240" : "auto";
-    }
+    updateQuality();
+    const menu = document.querySelector<HTMLElement>("#qualities")!;
+    menu.addEventListener("toggle", () => {
+      if (menu.matches(":popover-open")) menu.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
+    });
+    menu.onkeydown = e => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      const index = this.choices.indexOf(document.activeElement as HTMLButtonElement);
+      const count = this.choices.length;
+      this.choices[(index + (e.key === "ArrowDown" ? 1 : -1) + count) % count].focus();
+    };
+    for (const choice of this.choices) choice.onclick = () => {
+      menu.hidePopover();
+      select.focus();
+      if (select.value === choice.value) return;
+      select.value = choice.value;
+      updateQuality();
+      select.dispatchEvent(new Event("change"));
+    };
   }
 
-  init(policies: Policy[]) {
-    this.policies = policies;
+  init(policies: Policy[], duration: number) {
+    for (const choice of this.choices) {
+      const bytes = policies.find(p => p.id === choice.value)?.bytes;
+      choice.querySelector("small")!.textContent = bytes && duration
+        ? Math.ceil(bytes * 3.6 / duration) + " MB/hour" : "—";
+    }
   }
 
   remember() {
     try { localStorage.setItem("quality", this.select.value); } catch {}
-  }
-
-  estimate(position: number, duration: number) {
-    const bytes = this.policies.find(p => p.id === this.select.value)?.bytes;
-    if (!this.select.value) return "";
-    if (!bytes || !duration) return "Waiting for a data estimate…";
-    const remaining = bytes * (1 - position / duration) / 1e6;
-    return "Est. " + Math.ceil(bytes * 3.6 / duration) + " MB/hour · " +
-      remaining.toFixed(2) + " MB remaining at this limit";
   }
 
   async preview(position: number) {

@@ -2,6 +2,21 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
+import type { Page } from "playwright-core";
+
+export async function identify(page: Page, name = "Alex") {
+  await page.waitForSelector("#identity[open], #quality:enabled");
+  if (await page.isVisible("#identity")) {
+    await page.fill("#display-name",name);
+    await page.press("#display-name","Enter");
+  }
+}
+
+export async function chooseQuality(page: Page, value: string) {
+  await page.click("#quality");
+  await page.click(`#qualities button[value="${value}"]`);
+}
+
 export let url = "";
 export const dir = await mkdtemp(resolve(tmpdir(), "watch-party-"));
 const binary = resolve("target/debug/watch-party");

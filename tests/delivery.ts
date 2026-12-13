@@ -1,7 +1,7 @@
 // Requires Chrome and Playwright WebKit on macOS (native HLS).
 import { chromium, webkit, type Page } from "playwright-core";
 import assert from "node:assert/strict";
-import { launch, cleanup, url } from "./server";
+import { identify, chooseQuality, launch, cleanup, url } from "./server";
 
 function observe(page: Page) {
   page.setDefaultTimeout(16000);
@@ -57,8 +57,9 @@ try {
   });
   await Promise.all([slow,fast].map(async p=>{
     await p.goto(url);
+    await identify(p);
     await p.waitForSelector(".play:enabled");
-    assert.equal(await p.inputValue("#quality"),p===slow ? "240" : "auto");
+    assert.equal(await p.getAttribute("#quality","value"),p===slow ? "240" : "auto");
   }));
   await fast.tap(".play");
   await playing(fast,false);
@@ -73,13 +74,19 @@ try {
   check(b.requests,1080);
   await fast.waitForFunction(() => {
     const height = document.querySelector("video")!.videoHeight;
-    return document.querySelector("#quality option:checked")!.textContent === `Auto (${height}p)`;
+    return document.querySelector("#quality")!.textContent === `Auto (${height}p)`;
   });
   assert(a.bytes()>0 && b.bytes()>0);
   console.log("Served HLS bytes at last ping: Chrome",a.bytes(),"WebKit",b.bytes());
-  await fast.selectOption("#quality","audio");
+  await fast.click("#quality");
+  assert.equal(await fast.locator("#qualities small").count(),8);
+  assert.match(await fast.innerText("#qualities [value=audio] small"),/^\d+ MB\/hour$/);
+  await fast.waitForSelector("#qualities [value=auto]:focus");
+  await fast.keyboard.press("ArrowDown");
+  await fast.waitForSelector("#qualities [value=audio]:focus");
+  await fast.keyboard.press("Enter");
   await playing(fast,true);
-  assert.equal(await fast.textContent('#quality option[value="auto"]'),"Auto");
+  assert.equal(await fast.textContent('#qualities button[value="auto"] span'),"Auto");
   // Even with Data Saver enabled, a saved audio-only choice must take
   // precedence before the first request, not just after a player switch.
   await fast.addInitScript(()=>Object.defineProperty(navigator,"connection",{value:{saveData:true}}));
@@ -87,14 +94,14 @@ try {
   await fast.reload();
   await fast.tap(".play");
   await playing(fast,true);
-  assert.equal(await fast.inputValue("#quality"),"audio");
+  assert.equal(await fast.getAttribute("#quality","value"),"audio");
   check(b.requests.slice(reloadAt),0);
   const master=b.requests.findLast(p=>p.endsWith("master.m3u8"))!;
   const prefix=master.slice(0,master.lastIndexOf("/")+1);
   check(b.requests.filter(p=>p.startsWith(prefix)),0);
   const forbidden = await fetch(url + prefix + "144/0.m4s");
   assert.equal(forbidden.status,404);
-  await fast.selectOption("#quality","144");
+  await chooseQuality(fast,"144");
   await playing(fast,false);
   assert.equal((await fetch(url+master)).status,404);
   assert.equal(await fast.locator("video").evaluate(v=>(v as HTMLVideoElement).videoHeight),144);
@@ -115,13 +122,13 @@ try {
   assert(Math.abs(positions[0]-positions[1])<0.25);
   assert.deepEqual(a.commands,[]);
   assert.deepEqual(b.commands,["play"]);
-  await slow.selectOption("#quality","audio");
+  await chooseQuality(slow,"audio");
   await playing(slow,true);
   const audioMaster=a.requests.findLast(p=>p.endsWith("master.m3u8"))!;
   check(a.requests.filter(p=>p.startsWith(audioMaster.slice(0,audioMaster.lastIndexOf("/")+1))),0);
   await fast.reload();
   await fast.waitForSelector(".play:enabled");
-  assert.equal(await fast.inputValue("#quality"),"144");
+  assert.equal(await fast.getAttribute("#quality","value"),"144");
   await fast.tap(".play");
   await playing(fast,false);
   console.log("Touch layout, saved ceiling, cap enforcement and local quality switching passed");

@@ -1,7 +1,7 @@
 // Delay room traffic in both directions without slowing the local player.
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
-import { launch, cleanup, url } from "./server";
+import { identify, launch, cleanup, url } from "./server";
 
 const browser = await chromium.launch({channel:"chrome"});
 const proc = await launch();
@@ -36,22 +36,22 @@ try {
     });
   });
   await page.goto(url);
+  await identify(page,"Robin");
   await page.waitForSelector(".play:enabled");
   // A second viewer sees the delayed connection, not its own RTT twice.
   const peer = await browser.newPage({viewport:{width:390,height:844}});
   await peer.goto(url);
+  await identify(peer);
   await peer.waitForSelector('footer #viewer-count[aria-label="2 watching"]');
   assert.equal(await peer.innerText("#viewer-count"),"2");
   assert(await peer.locator("footer").evaluate(footer =>
     footer.scrollWidth <= footer.clientWidth && footer.querySelector("#seek")!.clientWidth >= 80));
-  await page.click("#more");
-  await page.fill("#display-name","Robin");
-  await page.press("#display-name","Enter");
+  await page.click("#viewer-count");
   await page.waitForFunction(()=>document.querySelector("video")!.readyState>=2);
   // Simulate a decoder presenting 125 ms ahead of a paused room at zero.
   await page.evaluate(()=>Object.defineProperty(document.querySelector("video")!,"currentTime",
     {configurable:true,get:()=>0.125,set:()=>{}}));
-  await peer.click("#more");
+  await peer.click("#viewer-count");
   for (const [p,label] of [[page,"Robin (you)"],[peer,"Robin"]] as const) {
     await p.waitForFunction(name=>{
       const rows=Array.from(document.querySelectorAll<HTMLTableRowElement>("#viewer-stats tbody tr"));
@@ -60,7 +60,7 @@ try {
         cells[2].textContent==="125 ms ahead";
     },label,{timeout:10000});
   }
-  assert((await peer.innerText("#viewer-stats")).includes("You"));
+  assert((await peer.innerText("#viewer-stats")).includes("Alex (you)"));
   await peer.close();
   await page.waitForFunction(()=>document.querySelectorAll("#viewer-stats tbody tr").length===1);
   await page.evaluate(()=>Reflect.deleteProperty(document.querySelector("video")!,"currentTime"));
@@ -79,7 +79,7 @@ try {
   assert.equal(operations[0],operations[1]);
   await page.click("#toggle-queue");
   await page.waitForSelector(".play:enabled");
-  const settingsTop=()=>page.locator("#limit").evaluate(e=>e.getBoundingClientRect().top);
+  const settingsTop=()=>page.locator("#quality").evaluate(e=>e.getBoundingClientRect().top);
   const idleTop=await settingsTop();
   await page.click("#skip");
   assert(await page.isDisabled("#skip"));

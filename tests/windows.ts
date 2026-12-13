@@ -3,7 +3,7 @@ import { chromium, webkit } from "playwright-core";
 import assert from "node:assert/strict";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { launch, cleanup, dir, url } from "./server";
+import { identify, launch, cleanup, dir, url } from "./server";
 
 const library = join(dir, "library");
 const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({channel:"chrome"});
@@ -37,6 +37,7 @@ process.exit(Bun.spawnSync([${JSON.stringify(ffmpeg)},...args],{stdout:"inherit"
     }
   });
   await p.goto(url);
+  await identify(p);
   await p.waitForSelector(".play:enabled");
   await p.click("#toggle-queue");
   await p.click("#library");
@@ -74,10 +75,10 @@ process.exit(Bun.spawnSync([${JSON.stringify(ffmpeg)},...args],{stdout:"inherit"
     },ms);
   }
   await p.click(".play");
-  await p.waitForSelector("#seek:enabled");
+  await p.waitForSelector("#seek:enabled:not([inert])");
   await seek(95000);
   await p.click(".play");
-  await p.waitForSelector("#seek:enabled");
+  await p.waitForSelector("#seek:enabled:not([inert])");
   await seek(127000);
   await p.waitForFunction(()=>document.querySelector("video")!.currentTime>129);
   await seek(7000);

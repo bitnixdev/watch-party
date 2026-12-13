@@ -18,7 +18,7 @@ const el = <T extends HTMLElement = HTMLElement>(selector: string) => document.q
 const button = (selector: string) => el<HTMLButtonElement>(selector);
 const video = el<HTMLVideoElement>("video");
 const seek = el<HTMLInputElement>("#seek");
-const quality = el<HTMLSelectElement>("#quality");
+const quality = button("#quality");
 const notice = el("#notice");
 const sources = el<HTMLFormElement>("#sources");
 const picker = el<HTMLDialogElement>("#picker");
@@ -28,56 +28,62 @@ const pickerStatus = el("#picker-status");
 const url = el<HTMLInputElement>("#url");
 const preview = el("#preview");
 const displayName = el<HTMLInputElement>("#display-name");
-try { displayName.value = localStorage.getItem("displayName")?.slice(0,24) ?? ""; } catch {}
-displayName.oninput = () => {
-  try { localStorage.setItem("displayName", displayName.value); } catch {}
+const identity = el<HTMLDialogElement>("#identity");
+let name = "";
+try { name = localStorage.getItem("displayName")?.slice(0,24).trim() ?? ""; } catch {}
+const saveName = button("#identity button");
+displayName.oninput = () => { saveName.disabled = !displayName.value.trim(); };
+function askName() {
+  displayName.value = name;
+  saveName.textContent = name ? "Save" : "Continue";
+  saveName.disabled = !name;
+  identity.showModal();
+  displayName.select();
+}
+button("#edit-name").onclick = () => {
+  settings.hidePopover();
+  askName();
 };
-displayName.onchange = () => {
-  if (joined) send({type:"rename",name:displayName.value});
+identity.oncancel = e => { if (!name) e.preventDefault(); };
+identity.onclose = () => { if (!name) askName(); };
+el<HTMLFormElement>("#identity form").onsubmit = e => {
+  e.preventDefault();
+  const next = displayName.value.trim();
+  if (!next) return displayName.focus();
+  const first = !name;
+  name = next;
+  try { localStorage.setItem("displayName",name); } catch {}
+  identity.close();
+  if (first) connect();
+  else if (joined) send({type:"rename",name});
 };
-displayName.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) displayName.blur(); };
-function joinRoom() { send({type:"join",name:displayName.value}); }
+function joinRoom() { send({type:"join",name}); }
 function current(s = state) { return s?.room.current; }
 function playable(s = state) { return !!s?.room.entry && (current(s)?.playable ?? true); }
 const play = button(".play");
 const add = button(".add");
 const skip = button("#skip");
 const mute = button("#mute");
-const leave = button("#leave");
-const logout = button("#logout");
-let signingOut = false;
-logout.onclick = async () => {
-  signingOut = logout.disabled = true;
-  try {
-    const result = await fetch("/logout",{method:"POST"});
-    if (result.ok || result.status === 401) { location.replace("/"); return; }
-  } catch { /* keep the session visible until the server confirms logout */ }
-  signingOut = logout.disabled = false;
-  notice.textContent = "Could not sign out. Try again.";
-  if (ws.readyState === WebSocket.CLOSED) connect();
-};
-
-let ws: WebSocket;
+let ws: WebSocket | undefined;
 type ViewerStats = {rtt:number; lag:number|null; generation:number; anchor:number|null};
 let stats: Record<number,ViewerStats> = {};
 let rtt: number | undefined;
 let clock = new Clock();
 let viewer: number, duration: number;
-let sentBytes = 0;
 let lastMessage = 0;
 const delivery = new Delivery(video, quality, exitPlayback);
 let state: Snapshot | undefined;
 let joined = false;
-// A saved limit is permission to start, not permission to override Leave.
 let stopped = false;
 let active = false;
 let aligning = true;
 let lastCatchUp = -Infinity;
 let starting = false;
 let scrub: Room | undefined;
-const ink = drawing(video, send);
+const ink = drawing(video, send, () => showQueue(false));
 const queueToggle = button("#toggle-queue");
 function showQueue(open: boolean) {
+  if (open) ink.disable();
   document.body.classList.toggle("queue-open", open);
   queueToggle.setAttribute("aria-expanded", String(open));
   el("#playlist").hidden = !open;
@@ -85,7 +91,7 @@ function showQueue(open: boolean) {
 showQueue(false);
 queueToggle.onclick = () => showQueue(!!el("#playlist").hidden);
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !el("#playlist").hidden && !picker.open) {
+  if (e.key === "Escape" && !el("#playlist").hidden && !picker.open && !identity.open && !document.querySelector(":popover-open")) {
     showQueue(false);
     queueToggle.focus();
   }
@@ -102,20 +108,20 @@ function requestPolicy() {
 }
 
 function send(data: object) {
-  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
 }
 
 // One outstanding intent per control group. Keep the exact operation and
 // entry/generation stable across slow acknowledgments and reconnects.
 function transmit(intent: Intent) {
-  if (ws.readyState !== WebSocket.OPEN) return;
+  if (ws?.readyState !== WebSocket.OPEN) return;
   intent.lastSent = performance.now();
   ws.send(intent.data);
 }
 
 function command(action: string, args: { source?:string; forward?:boolean; id?:number; before?:number|null; position?:number } = {}, room = state?.room) {
   const key = ["add","enqueue","restore"].includes(action) ? "add" : args.id ? "entry:" + args.id : "transport";
-  if (!room || pending.has(key) || ws.readyState !== WebSocket.OPEN) return;
+  if (!room || pending.has(key) || ws?.readyState !== WebSocket.OPEN) return;
   notice.textContent = "";
   const op = crypto.randomUUID();
   const data = JSON.stringify({ type:"command", op, entry:room.entry, generation:room.generation, action, ...args });
@@ -133,7 +139,7 @@ function command(action: string, args: { source?:string; forward?:boolean; id?:n
 }
 
 setInterval(() => {
-  if (ws.readyState !== WebSocket.OPEN) return;
+  if (ws?.readyState !== WebSocket.OPEN) return;
   const now = performance.now();
   if (now - lastMessage > 10000) { ws.close(); return; }
   if (!state) return;
@@ -162,8 +168,6 @@ function connect() {
       case "board": case "ink": ink.receive(msg); break;
       case "hello":
         viewer = msg.viewer;
-        logout.hidden = !msg.private;
-        sentBytes = 0;
         for (const intent of pending.values()) transmit(intent);
         break;
       case "policy":
@@ -177,7 +181,6 @@ function connect() {
         break;
       case "pong": {
         const received = performance.now();
-        sentBytes = msg.bytes;
         clock.observe(msg.sent, msg.now, received);
         rtt = Math.round(received - msg.sent);
         if (msg.stats) stats = msg.stats;
@@ -224,7 +227,6 @@ function connect() {
     rtt = undefined;
     delivery.reset();
     render();
-    if (signingOut) return;
     if (location.protocol === "https:") {
       try {
         if ((await fetch("/session",{signal:AbortSignal.timeout(4000)})).status === 401) {
@@ -233,7 +235,7 @@ function connect() {
         }
       } catch { /* transient outage: reconnect with pending operation IDs */ }
     }
-    if (!signingOut) setTimeout(connect, 800);
+    setTimeout(connect, 800);
   };
 }
 
@@ -256,7 +258,7 @@ function receive(next: Snapshot) {
   const changed = !state || state.room.entry !== next.room.entry || playable(state) !== playable(next) ||
     current(state)?.partial !== current(next)?.partial;
   const previous = state?.policies.find(p=>p.id===quality.value)?.bytes;
-  const refresh = !state || changed || JSON.stringify(state.policies)!==JSON.stringify(next.policies);
+  const refresh = !state || changed || state.duration !== next.duration || JSON.stringify(state.policies)!==JSON.stringify(next.policies);
   const reset = next.room.generation !== state?.room.generation ||
     (next.anchor === null && state?.anchor !== null);
   if (!state || state.room.entry !== next.room.entry) showPlayback();
@@ -273,7 +275,7 @@ function receive(next: Snapshot) {
   state = next;
   duration = next.duration;
   seek.max = String(duration);
-  if (refresh) delivery.init(next.policies);
+  if (refresh) delivery.init(next.policies, duration);
   const eligible = next.policies.find(p=>p.id===quality.value);
   // Keep the existing stream during preparation unless the selected ceiling
   // just gained a rendition or the current playlist is no longer eligible.
@@ -415,8 +417,6 @@ function sync() {
   const seekTo = pending.get("transport")?.seekTo;
   if (!scrub) seek.value = String(seekTo ?? position);
   el("time").textContent = stamp(scrub ? seek.valueAsNumber : seekTo ?? position) + " / " + stamp(duration);
-  el("#estimate").textContent = delivery.estimate(seekTo ?? position, duration);
-  el("#usage").textContent = joined ? (sentBytes / 1e6).toFixed(2) + " MB served this connection · excludes network overhead" : "";
   if (!joined || !active || !playable() || !delivery.available || now === null) {
     if (!room.entry) video.pause();
     return;
@@ -525,10 +525,6 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden && matchMedia("(pointer: coarse)").matches) suspend();
   else restore();
 });
-leave.onclick = () => {
-  settings.hidePopover();
-  exitPlayback();
-};
 play.onclick = () => {
   const catchUp = !playbackEnabled && state?.room.playing;
   playbackEnabled = true;
@@ -556,7 +552,7 @@ play.onclick = () => {
 };
 document.addEventListener("keydown", e => {
   if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
-      picker.open || !joined || (e.target as HTMLElement).closest("input,textarea,select,[contenteditable]")) return;
+      picker.open || identity.open || !joined || (e.target as HTMLElement).closest("input,textarea,select,[contenteditable]")) return;
   if (e.key === " ") {
     if ((e.target as HTMLElement).closest("button:focus-visible")) return;
     e.preventDefault();
@@ -765,12 +761,11 @@ function render() {
   if (preparing) el("#prompt").textContent = unavailable ? "No stream available at this data limit" : current()?.error || current()?.stage || "Preparing…";
   el("#audio").hidden = video.hidden || quality.value !== "audio";
   quality.disabled = !state;
-  play.hidden = !joined && !stopped;
   const transport = pending.get("transport");
   const toggle = transport?.playback;
   const playing = playbackEnabled && joined && (toggle && toggle.entry === room?.entry ? toggle.desired : !!room?.playing);
   // A blocked Play must settle before retrying, or the retry toggles it to Pause.
-  play.disabled = empty || (joined ? !active : !delivery.available) || (!!transport && (!toggle || !playbackEnabled));
+  play.disabled = empty || (joined ? !active : !stopped || !delivery.available) || (!!transport && (!toggle || !playbackEnabled));
   seek.disabled = !joined || play.disabled || preparing || !delivery.available;
   // Block seeks during a toggle without flashing the native disabled track.
   seek.inert = !!toggle;
@@ -778,17 +773,17 @@ function render() {
   skip.classList.toggle("busy", !empty && !!transport);
   play.ariaPressed = String(playing);
   play.title = playing ? "Pause (Space)" : "Play (Space)";
-  volume.hidden = mute.hidden = leave.hidden = !joined;
+  volume.disabled = mute.disabled = !joined;
   add.disabled = button("#enqueue").disabled = button("#library").disabled = button("#recent").disabled = !state || pending.has("add");
   if (!state && picker.open) picker.close();
-  displayName.placeholder = joined ? "Viewer " + viewer : "Your name";
   const presence = el("#presence");
   presence.textContent = state ? state.active.length + " watching" : "Connecting…";
   presence.title = state?.active.map(id=>state!.names[id] || "Viewer "+id).join(", ") ?? "";
   const viewers = el("#viewer-count");
   viewers.hidden = !state;
   if (state) {
-    viewers.ariaLabel = viewers.title = presence.textContent;
+    viewers.ariaLabel = presence.textContent;
+    viewers.title = "Viewer stats and display name";
     viewers.querySelector("span")!.textContent = String(state.active.length);
   }
   renderStats();
@@ -838,4 +833,5 @@ setInterval(sync, 80);
 setInterval(() => { if (joined && active) send({type:"report", stats:sample()}); }, 2000);
 setInterval(ping, 2000);
 render();
-connect();
+if (name) connect();
+else askName();

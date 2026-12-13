@@ -8,7 +8,7 @@ type Message = {type: "board"; entry: number | null; capacity?: number; lines: S
 const scale = 65535;
 const color = (rgb: number) => "#" + rgb.toString(16).padStart(6,"0");
 
-export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
+export function drawing(video: HTMLVideoElement, send: (data: object) => void, onEnable: () => void) {
   const canvas = document.querySelector<HTMLCanvasElement>("#ink")!;
   const ctx = canvas.getContext("2d")!;
   const draw = document.querySelector<HTMLButtonElement>("#draw")!;
@@ -34,9 +34,39 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
   const cursors = new Map<number, {point: Point; color:number; until: number}>();
   let last: Point | undefined, frame = 0, next = 0;
 
+  const palette = document.querySelector<HTMLElement>("#palette")!;
+  const grip = document.querySelector<HTMLElement>("#grip")!;
+  const stage = palette.parentElement!;
+  function move(x: number, y: number) {
+    palette.style.left = Math.max(0, Math.min(x, stage.clientWidth - palette.offsetWidth)) + "px";
+    palette.style.top = Math.max(0, Math.min(y, stage.clientHeight - palette.offsetHeight)) + "px";
+  }
+  let drag: Point;
+  grip.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    grip.setPointerCapture(e.pointerId);
+    drag = [e.clientX - palette.offsetLeft, e.clientY - palette.offsetTop];
+  };
+  grip.onpointermove = e => {
+    if (grip.hasPointerCapture(e.pointerId)) move(e.clientX - drag[0], e.clientY - drag[1]);
+  };
+  grip.onkeydown = e => {
+    const arrows: Record<string,Point> = {ArrowUp:[0,-16],ArrowDown:[0,16],ArrowLeft:[-16,0],ArrowRight:[16,0]};
+    const delta = arrows[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    move(palette.offsetLeft + delta[0], palette.offsetTop + delta[1]);
+  };
+  const bounds = new ResizeObserver(() => {
+    if (!palette.hidden && palette.style.left) move(palette.offsetLeft, palette.offsetTop);
+  });
+  bounds.observe(stage);
+  bounds.observe(palette);
+
   function enable(on: boolean) {
+    if (on) onEnable();
     draw.ariaPressed = String(on);
-    picker.hidden = mine.hidden = keep.parentElement!.hidden = clear.hidden = !on;
+    palette.hidden = !on;
     canvas.classList.toggle("drawing", on);
     last = undefined;
   }
@@ -176,11 +206,11 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
   canvas.onpointerdown = canvas.onpointermove = canvas.onpointerup = pointer;
   canvas.onlostpointercapture = canvas.onpointercancel = () => { last = undefined; };
 
-  return {receive, update(id: number | null, self: number, labels: Record<number,string>) {
+  return {receive, disable: () => enable(false), update(id: number | null, self: number, labels: Record<number,string>) {
     names = labels;
     if (!chosen && self) picker.value = ["#ffb65c","#74f1c5","#ff80ae","#96baff","#ffed77"][self%5];
     viewer = self;
-    draw.hidden = !id;
+    draw.disabled = !id;
     if (entry !== id) enable(false);
     entry = id;
     resize();

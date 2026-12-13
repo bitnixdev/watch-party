@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import { join,resolve } from "node:path";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { dir,cleanup } from "./server";
+import { identify, chooseQuality, dir,cleanup } from "./server";
 
 const binary=resolve("target/debug/watch-party");
 const socket=join(dir,"app.sock");
@@ -88,18 +88,19 @@ try {
     page.on("request",r=>urls.push(r.url()));
     const result=await page.goto(link);
     assert.equal(result?.headers()["referrer-policy"],"no-referrer");
+    await identify(page);
     await page.waitForSelector("#quality:enabled");
     assert.equal(await page.locator(".enter,.join").count(),0);
     assert.equal(page.url(),link);
     assert(await page.locator("#sources").isHidden());
     assert(await page.locator("#playlist").isHidden());
     assert.equal(await page.locator("header").count(),0);
-    assert.equal(await page.locator("footer :is(#presence,#logout,#toggle-queue)").count(),3);
+    assert.equal(await page.locator("footer :is(#viewer-count,#quality,#toggle-queue)").count(),3);
     await page.click("#toggle-queue");
     assert(await page.locator("#library").isVisible());
     await page.click("#toggle-queue");
     assert(!urls.some(x=>x.includes(link.split("#")[1])));
-    assert.equal(await page.inputValue("#quality"),saved);
+    assert.equal(await page.getAttribute("#quality","value"),saved);
     await page.waitForSelector(".play:enabled");
     const [cookie]=await page.context().cookies();
     assert(cookie.secure && cookie.httpOnly && cookie.sameSite==="Strict" && cookie.name.startsWith("__Host-"));
@@ -114,7 +115,7 @@ try {
   assert.equal((await a.request.get(origin+"/room",{headers:wsHeaders})).status(),403);
   assert.equal((await a.request.post(origin+"/logout",{headers:{Origin:"https://wrong.test"}})).status(),403);
   const stream=a.waitForRequest(r=>r.url().endsWith("master.m3u8"));
-  await a.selectOption("#quality","240");
+  await chooseQuality(a,"240");
   const master=(await stream).url();
   const segment=master.replace("master.m3u8","audio/0.m4s");
   assert.equal((await b.request.get(master)).status(),404);
@@ -122,13 +123,13 @@ try {
   assert.equal((await a.request.get(segment,{headers:{Range:"bytes=0-19"}})).status(),206);
   await a.click(".play");
   await a.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
-  await b.selectOption("#quality","144");
+  await chooseQuality(b,"144");
   await b.click(".play");
   await b.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
   await b.reload();
   await b.click(".play");
   await b.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
-  assert.equal(await b.inputValue("#quality"),"144");
+  assert.equal(await b.getAttribute("#quality","value"),"144");
   assert(await b.locator("#playlist").isHidden());
   // Two active viewers plus two idle connections fill the room. Reject the
   // next upgrade without stalling the existing viewers or media requests.
@@ -163,8 +164,8 @@ try {
   await b.waitForSelector("text=Open a valid invitation");
   assert.equal((await anon.post(origin+"/session",{data,headers:{Origin:origin}})).status(),403);
   await enter(guest,replacement);
-  await guest.click("#more");
-  await guest.click("#logout");
+  assert.equal(await guest.locator("#leave,#logout,#more").count(),0);
+  assert.equal((await guest.request.post(origin+"/logout",{headers:{Origin:origin}})).status(),204);
   await guest.waitForSelector("text=Open a valid invitation");
   assert.equal((await anon.get(origin+"/session")).status(),401);
   await enter(b,replacement,"144");

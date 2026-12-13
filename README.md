@@ -14,7 +14,7 @@ nix run github:bitnixdev/watch-party -- demo
 
 From a checkout, use `nix run . -- demo`. The first build generates a timestamped test video. You don't need to supply any media.
 
-1. Open [http://127.0.0.1:3781/](http://127.0.0.1:3781/) in two browser windows. If you set `WATCH_PORT`, use the address printed at startup.
+1. Open [http://127.0.0.1:3781/](http://127.0.0.1:3781/) in two browser windows. If you set `WATCH_PORT`, use the address printed at startup. Enter a display name when prompted.
 2. In one window, click **Play** to start the room.
 3. Click **Play** in the other window a few seconds later to catch up with sound. Compare the timecodes, seek in either window, or change quality in just one.
 
@@ -22,9 +22,9 @@ The timeline and controls sit below the video, never on top of it. Use the speak
 
 Press **Space** to play or pause. **,** and **.** pause the room and step backward or forward by roughly one frame (using the average rate for variable-rate video). Select a playlist item before joining, or use **Play** on any item after joining to start it for everyone without reordering. Scrubbing shows thumbnails automatically when available in video mode.
 
-Open **Viewer settings** (•••) to edit your name, see data usage, or leave playback. Everyone in the room can see active viewers’ latest latency (round trip to the server) and playback lag (milliseconds behind the room clock, or marked “ahead”). A dash means no current measurement.
+Click the **viewer count** to edit your name or see viewer stats. Open the quality menu for estimated data usage per hour. Everyone in the room can see active viewers’ latest latency (round trip to the server) and playback lag (milliseconds behind the room clock, or marked “ahead”). A dash means no current measurement.
 
-Your browser remembers your name and ink color. Turn on **Draw** to share a colored cursor over the video. Drag with a mouse, pen or finger to draw. Marks fade after about two seconds unless **Keep ink** is on when you draw. Kept lines survive reconnects and late joins, not a clip change or server restart. The room keeps the latest 4,096 line segments in memory. **Clear mine** removes just your own ink. **Clear all** erases everyone's marks.
+Your browser remembers your name and ink color. Turn on **Draw** to share a colored cursor over the video. Drag the palette by its grip to move it. Opening **Playlist** closes **Draw**, and vice versa. Drag with a mouse, pen or finger to draw. Marks fade after about two seconds unless **Keep ink** is on when you draw. Kept lines survive reconnects and late joins, not a clip change or server restart. The room keeps the latest 4,096 line segments in memory. **Clear mine** removes just your own ink. **Clear all** erases everyone's marks.
 
 The last viewer leaving pauses the room. Restarting from the same directory restores the queue and position paused. State and cached media live in `.watch-party/`.
 

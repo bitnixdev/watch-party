@@ -53,7 +53,7 @@ Local volume, mute, subtitles, fullscreen, picture-in-picture, quality and tempo
 
 ## Metered playback
 
-Offer a visible selector with estimated usage per hour and for the remaining duration. Remember the choice locally when possible; handle unavailable storage and fresh Safari private windows. Default to adaptive Auto unless the browser signals Data Saver (240p). Start hls.js on the lowest level; native HLS chooses its own initial rendition.
+Offer a visible selector with estimated usage per hour for each quality. Remember the choice locally when possible; handle unavailable storage and fresh Safari private windows. Default to adaptive Auto unless the browser signals Data Saver (240p). Start hls.js on the lowest level; native HLS chooses its own initial rendition.
 
 | Mode | Approx. total kb/s including audio | Decimal MB/hour |
 | --- | ---: | ---: |

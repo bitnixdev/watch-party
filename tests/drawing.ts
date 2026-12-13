@@ -1,6 +1,6 @@
 import { chromium, type Page } from "playwright-core";
 import assert from "node:assert/strict";
-import { launch, cleanup, url } from "./server";
+import { identify, launch, cleanup, url } from "./server";
 
 const browser = await chromium.launch({channel:"chrome"});
 const proc = await launch();
@@ -8,8 +8,9 @@ const proc = await launch();
 async function join(page: Page) {
   page.setDefaultTimeout(10000);
   await page.goto(url);
+  await identify(page);
   await page.waitForSelector("#quality:enabled");
-  assert.equal(await page.inputValue("#quality"),"auto");
+  assert.equal(await page.getAttribute("#quality","value"),"auto");
   await page.waitForSelector("#ink:visible");
 }
 
@@ -53,7 +54,16 @@ try {
   await a.waitForFunction(() => getComputedStyle(document.querySelector("footer")!).opacity === "1");
   await a.click(".play");
   await a.waitForSelector('.play[aria-pressed="false"]');
+  const positions = () => a.locator(".bar button").evaluateAll(buttons=>buttons.map(b=>b.getBoundingClientRect().x));
+  const before = await positions();
   await a.click("#draw");
+  assert.deepEqual(await positions(),before);
+  const grip = (await a.locator("#grip").boundingBox())!;
+  await a.mouse.move(grip.x+10,grip.y+10);
+  await a.mouse.down();
+  await a.mouse.move(grip.x-100,grip.y+50);
+  await a.mouse.up();
+  assert(Math.abs((await a.locator("#grip").boundingBox())!.x - (grip.x-110)) < 1);
   const rect = (await a.locator("#ink").boundingBox())!;
   const x = rect.x + rect.width/2, y = rect.y + rect.height/2;
   const line = async () => {
@@ -68,7 +78,8 @@ try {
   await line();
   await painted(b,true);
   await painted(b,false);
-  await a.click("#more");
+  await a.click("#viewer-count");
+  await a.click("#edit-name");
   await a.fill("#display-name","Sky Blue");
   await a.press("#display-name","Enter");
   await a.keyboard.press("Escape");
@@ -100,9 +111,14 @@ try {
   await painted(a,false);
   await painted(b,false);
   await a.click("#toggle-queue");
+  assert(await a.isHidden("#palette"));
+  assert.deepEqual(await positions(),before);
   await a.click(".add");
   await a.waitForSelector("#queue li:nth-child(2)");
   await a.keyboard.press("Escape");
+  assert(await a.locator("#playlist").isHidden());
+  await a.click("#toggle-queue");
+  await a.click("#draw");
   assert(await a.locator("#playlist").isHidden());
   await line();
   await painted(b,true);
@@ -128,7 +144,10 @@ try {
   await b.keyboard.press(",");
   await a.waitForFunction(t=>Math.abs(document.querySelector("video")!.currentTime-t)<.003,start);
   await join(a);
+  await a.click("#viewer-count");
+  await a.click("#edit-name");
   assert.equal(await a.inputValue("#display-name"),"Sky Blue");
+  await a.keyboard.press("Escape");
   assert.equal(await a.inputValue("#ink-color"),"#ef1234");
   console.log("Shared cursors, fading ink, retained ink, reconnect, clear and clip changes passed");
 } finally {

@@ -3,7 +3,7 @@ import {chromium,webkit} from "playwright-core";
 import {join} from "node:path";
 import {writeFile,readdir} from "node:fs/promises";
 import assert from "node:assert/strict";
-import {dir,url,launch,cleanup} from "./server";
+import { identify,dir,url,launch,cleanup} from "./server";
 
 const browser=await (process.env.WEBKIT ? webkit.launch() : chromium.launch({channel:"chrome"}));
 let proc:Awaited<ReturnType<typeof launch>>|undefined;
@@ -34,6 +34,7 @@ console.log("Complete");`,{mode:0o755});
   const p=await browser.newPage();
   p.setDefaultTimeout(16000);
   await p.goto(url);
+  await identify(p);
   await p.click("#toggle-queue");
   await p.fill("#url","https://youtu.be/abcdefgh-_0");
   await p.click("#fetch");

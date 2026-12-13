@@ -3,7 +3,7 @@ import { chromium } from "playwright-core";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { launch, cleanup, dir, url } from "./server";
+import { identify, launch, cleanup, dir, url } from "./server";
 
 const browser = await chromium.launch({channel:"chrome"});
 let proc: Awaited<ReturnType<typeof launch>>|undefined;
@@ -50,6 +50,7 @@ console.log("A <video> & title");
   const p=await browser.newPage();
   p.setDefaultTimeout(14000);
   await p.goto(url);
+  await identify(p);
   await p.click("#toggle-queue");
   async function enqueue(source:string) {
     await p.fill("#url",source);
