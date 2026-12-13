@@ -10,6 +10,10 @@ type Id = u64;
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Playback {
     pub queue: Vec<Id>,
+    #[serde(default)]
+    pub sources: BTreeMap<Id, String>,
+    #[serde(default)]
+    pub history: Vec<Id>,
     next: Id,
     pub entry: Option<Id>,
     pub generation: u64,
@@ -22,6 +26,8 @@ impl Default for Playback {
     fn default() -> Self {
         Self {
             queue: vec![1],
+            sources: BTreeMap::new(),
+            history: vec![],
             next: 2,
             entry: Some(1),
             generation: 1,
@@ -36,6 +42,9 @@ impl Default for Playback {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Add,
+    Enqueue { source: String },
+    Restore { id: Id },
+    Retry { id: Id },
     Remove { id: Id },
     Move { id: Id, before: Option<Id> },
     Play,
@@ -75,6 +84,7 @@ struct Viewer {
 #[derive(Clone, Default)]
 pub struct Room {
     pub state: Playback,
+    pub catalog: crate::ingest::Catalog,
     // Only running clocks have an anchor. A future anchor schedules resume.
     pub anchor: Option<u64>,
     pub barrier: u64,
@@ -82,8 +92,33 @@ pub struct Room {
 }
 
 impl Room {
+    pub fn current(&self) -> Option<&crate::ingest::Asset> {
+        let key = self.state.sources.get(&self.state.entry?)?;
+        self.catalog.assets.get(key)
+    }
+
+    pub fn duration(&self) -> u64 {
+        self.current().map_or(DURATION, |a| a.duration)
+    }
+    fn playable(&self) -> bool {
+        self.current().is_none_or(|a| a.playable())
+    }
+
+    fn append(&mut self, key: Option<String>) {
+        let id = self.state.next;
+        self.state.next += 1;
+        if let Some(key) = key {
+            self.state.sources.insert(id, key);
+        }
+        self.state.queue.push(id);
+        if self.state.entry.is_none() {
+            self.select(Some(id), 0);
+        }
+    }
+
     pub fn position(&self, now: u64) -> u64 {
-        (self.state.position + self.anchor.map_or(0, |at| now.saturating_sub(at))).min(DURATION)
+        (self.state.position + self.anchor.map_or(0, |at| now.saturating_sub(at)))
+            .min(self.duration())
     }
 
     pub fn active(&self) -> Vec<Id> {
@@ -115,6 +150,7 @@ impl Room {
         {
             return;
         }
+        let duration = self.duration();
         let Some(v) = self.viewers.get_mut(&id) else {
             return;
         };
@@ -122,7 +158,7 @@ impl Room {
         v.ready = r.ready
             && !r.stalled
             && r.position.abs_diff(self.state.position) <= 250
-            && r.ahead.saturating_add(50) >= 3000.min(DURATION.saturating_sub(r.position));
+            && r.ahead.saturating_add(50) >= 3000.min(duration.saturating_sub(r.position));
         if r.stalled {
             v.stalled.get_or_insert(now);
         } else {
@@ -143,7 +179,7 @@ impl Room {
     fn select(&mut self, entry: Option<Id>, position: u64) {
         self.state.generation += 1;
         self.state.entry = entry;
-        self.state.playing &= entry.is_some() && position < DURATION;
+        self.state.playing &= entry.is_some() && (position == 0 || position < self.duration());
         self.hold(position);
     }
 
@@ -156,25 +192,40 @@ impl Room {
         if let Some(next) = self.successor(id) {
             self.select(Some(next), 0);
         } else {
-            self.select(Some(id), DURATION);
+            self.select(Some(id), self.duration());
+            self.state.playing = false;
         }
     }
 
     pub fn apply(&mut self, viewer: Id, cmd: Command, now: u64) -> Option<()> {
         use Action::*;
         match cmd.action {
-            Add => {
-                let id = self.state.next;
-                self.state.next += 1;
-                self.state.queue.push(id);
-                if self.state.entry.is_none() {
-                    self.select(Some(id), 0);
+            Add => self.append(None),
+            Enqueue { source } => {
+                let key = self.catalog.enqueue(&source)?;
+                self.append(Some(key));
+            }
+            Restore { id } => {
+                if !self.state.history.contains(&id) {
+                    return None;
                 }
+                let source = self.state.sources.get(&id).cloned();
+                if let Some(key) = &source {
+                    self.catalog.checks.insert(key.clone());
+                }
+                self.append(source);
+            }
+            Retry { id } => {
+                if !self.state.queue.contains(&id) {
+                    return None;
+                }
+                self.catalog.retry(self.state.sources.get(&id)?)?;
             }
             Remove { id } => {
                 let i = self.state.queue.iter().position(|&x| x == id)?;
                 let next = self.successor(id);
                 self.state.queue.remove(i);
+                self.state.history.push(id);
                 if self.state.entry == Some(id) {
                     self.select(next.or_else(|| self.state.queue.first().copied()), 0);
                     if next.is_none() {
@@ -202,7 +253,7 @@ impl Room {
                 }
                 match action {
                     Play if self.viewers.contains_key(&viewer) => {
-                        if self.state.position == DURATION {
+                        if self.duration() > 0 && self.state.position == self.duration() {
                             self.select(Some(entry), 0);
                         }
                         self.state.playing = true;
@@ -212,7 +263,9 @@ impl Room {
                         self.state.playing = false;
                         self.hold(self.position(now));
                     }
-                    Seek { position } if position <= DURATION => self.select(Some(entry), position),
+                    Seek { position } if self.playable() && position <= self.duration() => {
+                        self.select(Some(entry), position)
+                    }
                     Skip => self.advance(entry),
                     Continue { barrier }
                         if barrier == self.barrier
@@ -238,7 +291,11 @@ impl Room {
         if self.viewers.is_empty() {
             self.state.playing = false;
             self.hold(position);
-        } else if position >= DURATION {
+        } else if !self.playable() {
+            if self.anchor.is_some() {
+                self.hold(position);
+            }
+        } else if position >= self.duration() {
             // The server clock alone advances the queue; ended is never a command.
             self.advance(self.state.entry.unwrap());
         } else if self.anchor.is_some() {

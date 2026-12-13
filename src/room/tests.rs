@@ -56,6 +56,53 @@ fn held() -> Room {
 }
 
 #[test]
+fn pending_media_holds_without_advancing_or_resuming_a_manual_pause() {
+    let mut r = playing();
+    r.catalog.library.proxy = Some("http://127.0.0.1:1".into());
+    act(
+        &mut r,
+        Enqueue {
+            source: "https://youtu.be/abcdefgh-_0".into(),
+        },
+        500,
+    );
+    act(&mut r, Add, 550);
+    act(&mut r, Skip, 600);
+    assert_eq!(r.state.entry, Some(2));
+    assert!(r.state.playing && r.anchor.is_none());
+    r.tick(4000);
+    assert_eq!(r.position(4000), 0);
+    act(&mut r, Pause, 4050);
+    let key = &r.state.sources[&2];
+    let asset = r.catalog.assets.get_mut(key).unwrap();
+    asset.duration = 7000;
+    for (name, height) in [("audio", 0), ("144", 144)] {
+        asset.tracks.push(crate::ingest::Track {
+            name: name.into(),
+            width: 256,
+            height,
+            bytes: 1,
+            peak: 1,
+            codec: String::new(),
+        });
+    }
+    report(&mut r, 1, false, 4100);
+    report(&mut r, 2, false, 4100);
+    assert!(!r.state.playing && r.anchor.is_none());
+    assert!(
+        r.apply(1, command(&r, Seek { position: 7001 }), 4150)
+            .is_none()
+    );
+    act(&mut r, Play, 4200);
+    report(&mut r, 1, false, 9000);
+    report(&mut r, 2, false, 9000);
+    r.tick(11600);
+    assert_eq!(r.state.entry, Some(3));
+    assert!(r.state.playing);
+    assert_eq!(r.duration(), DURATION);
+}
+
+#[test]
 fn brief_stall_does_not_stop_time() {
     let mut r = playing();
     report(&mut r, 2, true, 1000);

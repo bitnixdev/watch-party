@@ -3,7 +3,12 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{Service, ladder::VIDEO, room::DURATION};
+use crate::{
+    Service,
+    ingest::{Asset, Track},
+    ladder::VIDEO,
+    room::DURATION,
+};
 use axum::{
     body::{Body, Bytes},
     extract::{Path, State},
@@ -23,7 +28,7 @@ use std::{
 
 static FIXTURE: Dir<'_> = include_dir!("$OUT_DIR/fixture");
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Policy {
     id: String,
     bytes: u64,
@@ -53,10 +58,34 @@ fn stats(name: &str) -> (u64, u64) {
 }
 
 pub static POLICIES: LazyLock<Vec<Policy>> = LazyLock::new(|| {
-    let (audio, audio_peak) = stats("audio");
+    let mut tracks = vec![];
+    for (w, h, _) in VIDEO.into_iter().chain([(0, 0, 0)]) {
+        let name = if h == 0 {
+            "audio".to_string()
+        } else {
+            h.to_string()
+        };
+        let (bytes, peak) = stats(&name);
+        tracks.push(Track {
+            name,
+            width: w,
+            height: h,
+            bytes,
+            peak,
+            codec: "avc1.4d4028".into(),
+        });
+    }
+    policies(&tracks, DURATION)
+});
+
+fn policies(available: &[Track], duration: u64) -> Vec<Policy> {
+    let Some(sound) = available.iter().find(|t| t.name == "audio") else {
+        return vec![];
+    };
+    let (audio, audio_peak) = (sound.bytes, sound.peak);
     let header = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n";
     let mut tracks = vec!["audio".to_string()];
-    let avg = |bytes: u64| (bytes * 8000).div_ceil(DURATION);
+    let avg = |bytes: u64| (bytes * 8000).div_ceil(duration);
     let mut choices = vec![Policy {
         id: "audio".into(),
         bytes: audio,
@@ -70,13 +99,17 @@ pub static POLICIES: LazyLock<Vec<Policy>> = LazyLock::new(|| {
         "{header}#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES,URI=\"audio/index.m3u8\"\n"
     );
     let mut ceiling = audio;
-    for (w, h, _) in VIDEO {
-        let id = h.to_string();
-        let (video, peak) = stats(&id);
-        let bytes = audio + video;
-        ceiling = ceiling.max(bytes);
-        tracks.push(id.clone());
-        master.push_str(&format!("#EXT-X-STREAM-INF:BANDWIDTH={},AVERAGE-BANDWIDTH={},RESOLUTION={w}x{h},FRAME-RATE=25.000,CODECS=\"avc1.4d4028,mp4a.40.2\",AUDIO=\"sound\"\n{id}/index.m3u8\n",audio_peak+peak,avg(bytes)));
+    for (_, cap, _) in VIDEO {
+        let id = cap.to_string();
+        if let Some(track) = available.iter().find(|t| t.name == id) {
+            let bytes = audio + track.bytes;
+            ceiling = ceiling.max(bytes);
+            tracks.push(id.clone());
+            master.push_str(&format!("#EXT-X-STREAM-INF:BANDWIDTH={},AVERAGE-BANDWIDTH={},RESOLUTION={}x{},FRAME-RATE=25.000,CODECS=\"{},mp4a.40.2\",AUDIO=\"sound\"\n{id}/index.m3u8\n",audio_peak+track.peak,avg(bytes),track.width,track.height,track.codec));
+        }
+        if tracks.len() == 1 {
+            continue;
+        }
         choices.push(Policy {
             id,
             bytes: ceiling,
@@ -91,24 +124,62 @@ pub static POLICIES: LazyLock<Vec<Policy>> = LazyLock::new(|| {
         tracks,
     });
     choices
-});
+}
 
 #[derive(Clone)]
 struct Subscription {
     version: u64,
-    policy: &'static Policy,
+    policy: Policy,
+    asset: Option<Arc<Asset>>,
     bytes: Arc<AtomicU64>,
 }
 
 #[derive(Default, Clone)]
-pub struct Sessions(Arc<Mutex<HashMap<u64, Subscription>>>);
+pub struct Sessions(Arc<Mutex<HashMap<u64, Subscription>>>, Arc<Mutex<Current>>);
+
+#[derive(Default)]
+struct Current {
+    entry: Option<u64>,
+    asset: Option<Arc<Asset>>,
+}
 
 impl Sessions {
-    pub fn select(&self, viewer: u64, id: &str, bytes: Arc<AtomicU64>) -> Option<String> {
-        let policy = POLICIES.iter().find(|p| p.id == id)?;
+    pub fn publish(&self, entry: Option<u64>, asset: Option<&Asset>) -> Vec<Policy> {
+        *self.1.lock().unwrap() = Current {
+            entry,
+            asset: asset.cloned().map(Arc::new),
+        };
+        asset.map_or_else(|| POLICIES.clone(), |a| policies(&a.tracks, a.duration))
+    }
+
+    pub fn select(
+        &self,
+        viewer: u64,
+        entry: Option<u64>,
+        id: &str,
+        bytes: Arc<AtomicU64>,
+    ) -> Option<String> {
+        let current = self.1.lock().unwrap();
+        if entry != current.entry {
+            return None;
+        }
+        let asset = current.asset.clone();
+        let policy = match asset.as_ref() {
+            Some(a) if a.playable() => policies(&a.tracks, a.duration)
+                .into_iter()
+                .find(|p| p.id == id)?,
+            Some(_) => return None,
+            None => POLICIES.iter().find(|p| p.id == id)?.clone(),
+        };
         let mut sessions = self.0.lock().unwrap();
         let version = match sessions.get(&viewer) {
-            Some(s) if s.policy.id == id => s.version,
+            Some(s)
+                if s.policy.id == id
+                    && s.policy.master == policy.master
+                    && s.asset.as_ref().map(|a| &a.digest) == asset.as_ref().map(|a| &a.digest) =>
+            {
+                s.version
+            }
             Some(s) => s.version + 1,
             None => 1,
         };
@@ -117,6 +188,7 @@ impl Sessions {
             Subscription {
                 version,
                 policy,
+                asset,
                 bytes,
             },
         );
@@ -145,13 +217,67 @@ pub async fn serve(
     let Some(session) = service.sessions.lookup(viewer, version) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some((data, mime)) = session.file(&path) else {
+    let content = if session.asset.is_some() && path != "master.m3u8" {
+        session.disk(&path, &service, viewer).await
+    } else {
+        session.file(&path)
+    };
+    let Some((data, mime)) = content else {
         return StatusCode::NOT_FOUND.into_response();
     };
     session.response(data, mime, &headers)
 }
 
 impl Subscription {
+    async fn disk(
+        &self,
+        path: &str,
+        service: &Service,
+        viewer: u64,
+    ) -> Option<(Bytes, &'static str)> {
+        let asset = self.asset.as_ref()?;
+        let (track, file) = path.split_once('/')?;
+        let numbered = |ext: &str| {
+            file.strip_suffix(ext)
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        };
+        let mime = if track == "preview" && self.policy.id != "audio" {
+            if file == "index.vtt" {
+                "text/vtt"
+            } else if numbered(".jpg") {
+                "image/jpeg"
+            } else {
+                return None;
+            }
+        } else if self.policy.tracks.iter().any(|t| t == track) {
+            if file == "index.m3u8" {
+                "application/vnd.apple.mpegurl"
+            } else if file == "init.mp4" || numbered(".m4s") {
+                if track == "audio" {
+                    "audio/mp4"
+                } else {
+                    "video/mp4"
+                }
+            } else {
+                return None;
+            }
+        } else {
+            return None;
+        };
+        let bytes = match tokio::fs::read(asset.folder(track).join(file)).await {
+            Ok(data) if !data.is_empty() => data,
+            _ => {
+                let _ = service.events.try_send(crate::Event {
+                    viewer,
+                    input: crate::Input::Recheck(asset.digest.clone()?),
+                    reply: None,
+                });
+                return None;
+            }
+        };
+        Some((Bytes::from(bytes), mime))
+    }
+
     fn response(self, data: Bytes, mime: &str, headers: &HeaderMap) -> Response {
         let mut response = range(data, headers);
         response
@@ -173,7 +299,7 @@ impl Subscription {
     fn file(&self, path: &str) -> Option<(Bytes, &'static str)> {
         const HLS: &str = "application/vnd.apple.mpegurl";
         if path == "master.m3u8" {
-            return Some((Bytes::from_static(self.policy.master.as_bytes()), HLS));
+            return Some((Bytes::copy_from_slice(self.policy.master.as_bytes()), HLS));
         }
         let (track, name) = path.split_once('/')?;
         if name.contains('/') || !self.policy.tracks.iter().any(|t| t == track) {

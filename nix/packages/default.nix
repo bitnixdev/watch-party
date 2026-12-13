@@ -6,6 +6,9 @@
   pkg-config,
   sqlite,
   ffmpeg,
+  yt-dlp,
+  makeWrapper,
+  lib,
   dejavu_fonts,
 }: let
   hls = fetchurl {
@@ -27,7 +30,10 @@ in
       mkdir -p node_modules/hls.js
       tar xzf ${hls} -C node_modules/hls.js --strip-components=1
     '';
-    nativeBuildInputs = [bun ffmpeg pkg-config];
+    nativeBuildInputs = [bun ffmpeg pkg-config makeWrapper];
+    postInstall = ''
+      wrapProgram "$out/bin/watch-party" --prefix PATH : ${lib.makeBinPath [ffmpeg yt-dlp]}
+    '';
     buildInputs = [sqlite];
     WATCH_FONT = "${dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
     meta.mainProgram = "watch-party";

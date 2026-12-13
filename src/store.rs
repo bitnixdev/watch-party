@@ -18,6 +18,7 @@ impl Store {
 
     pub fn open(db: Connection) -> Result<Self> {
         db.execute_batch("PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS assets (key TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS operations (op TEXT PRIMARY KEY NOT NULL);")?;
         // Milestone 1 stored only successful operations. Retries of rejected
@@ -47,6 +48,17 @@ impl Store {
         )?;
         let mut room = Room::default();
         room.state = state;
+        {
+            let mut query = db.prepare("SELECT key,data FROM assets")?;
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                room.catalog.assets.insert(
+                    row.get(0)?,
+                    serde_json::from_str(&row.get::<_, String>(1)?)?,
+                );
+            }
+        }
+        room.catalog.reconcile();
         Ok(Self {
             db,
             room,
@@ -80,7 +92,8 @@ impl Store {
         }
         self.room.tick(now);
         // Every automatic transport transition changes the anchor or barrier.
-        let changed = (accepted && record.is_some())
+        let changed = !self.room.catalog.dirty.is_empty()
+            || (accepted && record.is_some())
             || anchor != self.room.anchor
             || barrier != self.room.barrier;
         if changed
@@ -103,7 +116,14 @@ impl Store {
                     params![op, accepted],
                 )?;
             }
+            for key in &self.room.catalog.dirty {
+                tx.execute(
+                    "INSERT OR REPLACE INTO assets VALUES (?1,?2)",
+                    params![key, serde_json::to_string(&self.room.catalog.assets[key])?],
+                )?;
+            }
             tx.commit()?;
+            self.room.catalog.dirty.clear();
             self.checkpoint = now;
         }
         Ok(accepted)

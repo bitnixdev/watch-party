@@ -3,6 +3,7 @@
   rust-bin,
   bun,
   ffmpeg,
+  yt-dlp,
   dejavu_fonts,
   pkg-config,
   sqlite,
@@ -14,6 +15,7 @@ mkShell {
     })
     bun
     ffmpeg
+    yt-dlp
     pkg-config
     sqlite
   ];

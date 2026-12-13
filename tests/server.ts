@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
 export let url = "";
-const dir = await mkdtemp(resolve(tmpdir(), "watch-party-"));
+export const dir = await mkdtemp(resolve(tmpdir(), "watch-party-"));
 const binary = resolve("target/debug/watch-party");
 export async function launch() {
   const proc = Bun.spawn([binary], {cwd: dir, env:{...process.env,WATCH_PORT:url ? new URL(url).port : "0"}, stdout: "pipe", stderr: "inherit"});

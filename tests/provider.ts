@@ -1,0 +1,82 @@
+// Exercise the adapter and download lifecycle without contacting any service.
+import { chromium } from "playwright-core";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { launch, cleanup, dir, url } from "./server";
+
+const browser = await chromium.launch({channel:"chrome"});
+let proc: Awaited<ReturnType<typeof launch>>|undefined;
+try {
+  const video = join(dir,"sample.mp4");
+  const cmd=Bun.spawn(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=256x144:rate=25",
+    "-f","lavfi","-i","sine=frequency=440","-t","6","-c:v","libx264","-c:a","aac",video]);
+  assert.equal(await cmd.exited,0);
+  const bin=join(dir,"bin");
+  await mkdir(bin);
+  const calls=join(dir,"calls");
+  await writeFile(join(bin,"yt-dlp"),`#!/usr/bin/env bun
+import {appendFileSync,copyFileSync} from "node:fs";
+appendFileSync(process.env.CALLS,JSON.stringify(process.argv.slice(2))+"\\n");
+if (process.argv.at(-1).endsWith("resumeJob01") && !require("node:fs").existsSync(process.env.CALLS+".started")) {
+  appendFileSync(process.env.CALLS+".started","yes");
+  await Bun.sleep(2000);
+  process.exit(1);
+}
+copyFileSync(process.env.SAMPLE,"video.mp4");
+console.log("A <video> & title");
+`,{mode:0o755});
+  process.env.PATH=bin+":"+process.env.PATH;
+  process.env.CALLS=calls;
+  process.env.SAMPLE=video;
+  delete process.env.WATCH_LIBRARY;
+  process.env.WATCH_YOUTUBE_PROXY="http://127.0.0.1:1";
+  proc=await launch();
+  const p=await browser.newPage();
+  p.setDefaultTimeout(14000);
+  await p.goto(url);
+  async function enqueue(source:string) {
+    await p.selectOption("#source","youtube");
+    await p.fill("#url",source);
+    await p.click("#enqueue");
+    await p.waitForSelector("#enqueue:enabled");
+  }
+  await enqueue("https://example.com/watch?v=abcdefgh-_0");
+  assert.equal(await p.locator("#queue li").count(),1);
+  await enqueue("https://youtu.be/abcdefgh-_0?t=10");
+  await enqueue("https://www.youtube.com/watch?v=abcdefgh-_0&list=ignored");
+  await p.waitForFunction(()=>document.querySelectorAll("li.asset").length===2 &&
+    Array.from(document.querySelectorAll("li.asset")).every(e=>e.textContent!.includes("Ready")));
+  assert((await p.innerText("#queue")).includes("A <video> & title"));
+  assert.equal(await p.locator("#queue video").count(),0);
+  await p.locator("li.asset button:last-child").first().click();
+  await p.locator("li.asset button:last-child").first().click();
+  await p.waitForSelector("li.asset",{state:"detached"});
+  proc.kill();
+  await proc.exited;
+  proc=await launch();
+  await p.waitForSelector(".join:enabled");
+  await enqueue("https://youtube.com/shorts/abcdefgh-_0");
+  await p.waitForSelector("li.asset:has-text('Ready')");
+  const args=JSON.parse((await readFile(calls,"utf8")).trim());
+  assert.equal(args.at(-1),"https://www.youtube.com/watch?v=abcdefgh-_0");
+  assert.equal(args[args.indexOf("--proxy")+1],process.env.WATCH_YOUTUBE_PROXY);
+  assert(args.includes("--no-playlist") && args.includes("--ignore-config"));
+  assert(args[args.indexOf("-f")+1].includes("height<=1080"));
+  await enqueue("https://youtu.be/resumeJob01");
+  const started = Bun.file(calls+".started");
+  for(let i=0; i<100 && !(await started.exists()); i++) await Bun.sleep(30);
+  assert(await started.exists());
+  proc.kill();
+  await proc.exited;
+  proc=await launch();
+  await p.waitForFunction(()=>document.querySelectorAll("li.asset").length===2 &&
+    Array.from(document.querySelectorAll("li.asset")).every(e=>e.textContent!.includes("Ready")));
+  assert.equal((await readFile(calls,"utf8")).trim().split("\n").length,3);
+  console.log("Offline adapter: canonical URL, coalescing, cached restart and interrupted acquisition passed");
+} finally {
+  await browser.close();
+  proc?.kill();
+  await proc?.exited;
+  await cleanup();
+}

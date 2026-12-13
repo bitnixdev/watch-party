@@ -10,6 +10,8 @@ export const labels: Record<string,string> = {
 export class Delivery {
   private hls?: Hls;
   private source?: string;
+  private cues?: Promise<{ start:number; end:number; url:string; x:number; y:number }[]>;
+  private previewAbort?: AbortController;
   private policies: Policy[] = [];
   private version = 0;
   private switchingUntil = 0;
@@ -24,8 +26,11 @@ export class Delivery {
     if (!saved) {
       try { saved = localStorage.getItem("quality") || "240"; } catch { saved = "240"; }
     }
-    this.select.replaceChildren(...policies.map(p => new Option(labels[p.id],p.id)));
-    this.select.value = policies.some(p => p.id === saved) ? saved : "240";
+    if (!this.select.options.length) {
+      const ids=["audio","144","240","360","480","720","1080","auto"];
+      this.select.replaceChildren(...ids.map(id => new Option(labels[id],id)));
+      this.select.value = ids.includes(saved) ? saved : "240";
+    }
   }
 
   remember() {
@@ -34,10 +39,30 @@ export class Delivery {
 
   estimate(position: number, duration: number) {
     const bytes = this.policies.find(p => p.id === this.select.value)?.bytes;
-    if (!bytes) return "Waiting for a data estimate…";
+    if (!bytes || !duration) return "Waiting for a data estimate…";
     const remaining = bytes * (1 - position / duration) / 1e6;
     return "Est. " + Math.ceil(bytes * 3.6 / duration) + " MB/hour · " +
       remaining.toFixed(2) + " MB remaining at this limit";
+  }
+
+  async preview(position: number) {
+    if (!this.source || this.select.value === "audio") return;
+    if (!this.cues) {
+      const root = this.source.replace("master.m3u8","preview/");
+      this.previewAbort = new AbortController();
+      this.cues = fetch(root+"index.vtt",{signal:this.previewAbort.signal})
+        .then(async response => {
+          if (!response.ok) return [];
+          const text = await response.text();
+          const millis = (stamp:string) => Math.round(stamp.split(":").reduce((s,v)=>60*s+Number(v),0)*1000);
+          // Consume only the worker's generated VTT subset. Never follow arbitrary cue URLs.
+          const pattern = /^([\d:.]+) --> ([\d:.]+)\n(\d+\.jpg)#xywh=(\d+),(\d+),160,90$/gm;
+          return Array.from(text.matchAll(pattern), m => ({
+            start:millis(m[1]), end:millis(m[2]), url:root+m[3], x:Number(m[4]), y:Number(m[5])
+          }));
+        }).catch(()=>[]);
+    }
+    return (await this.cues).find(cue=>cue.start<=position && position<cue.end);
   }
 
   get available() { return !!this.source; }
@@ -60,6 +85,8 @@ export class Delivery {
 
   stop() {
     ++this.version;
+    this.previewAbort?.abort();
+    this.cues = undefined;
     this.hls?.destroy();
     this.hls = undefined;
     this.video.pause();

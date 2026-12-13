@@ -69,12 +69,16 @@ struct Player {
         bluth::attr::custom("aria-label", "Shared position")
     )]
     seek: (),
+    #[el(div, id = "preview", hidden = true)]
+    preview: (),
     #[el(div, class = "row controls")]
     controls: Controls,
     #[el(p, id = "pending", role = "status")]
     pending: (),
     #[el(div, id = "settings")]
     settings: (),
+    #[el(div, id = "preview-option", hidden = true)]
+    preview_option: PreviewOption,
     #[el(p, id = "notice", role = "alert")]
     notice: (),
 }
@@ -142,11 +146,40 @@ struct Controls {
 }
 
 #[derive(Element)]
+struct PreviewOption {
+    #[el(input, type = "checkbox", id = "previews")]
+    input: (),
+    #[el(label, for = "previews")]
+    label: &'static str,
+}
+
+#[derive(Element)]
+struct Sources {
+    #[el(label, for = "source")]
+    label: &'static str,
+    #[el(select, id = "source")]
+    source: (),
+    #[el(
+        input,
+        id = "url",
+        type = "url",
+        placeholder = "YouTube video URL",
+        hidden = true,
+        bluth::attr::custom("aria-label", "YouTube video URL")
+    )]
+    url: (),
+    #[el(button, id = "enqueue", type = "submit")]
+    submit: &'static str,
+}
+
+#[derive(Element)]
 struct Queue {
     #[el(h2, id = "heading")]
     title: &'static str,
     #[el(ol, id = "queue")]
     list: (),
+    #[el(form, id = "sources", hidden = true)]
+    sources: Sources,
     #[el]
     add: Button,
 }
@@ -171,11 +204,23 @@ pub async fn page() -> impl IntoResponse {
         status: Status::new("Connecting…"),
         controls,
         seek: (),
+        preview: (),
+        preview_option: PreviewOption::new("Show previews while scrubbing"),
         pending: (),
         settings: (),
         notice: (),
     };
-    let queue = Queue::new("Queue", button("add", "Add test clip"));
+    let queue = Queue {
+        title: "Queue",
+        list: (),
+        sources: Sources {
+            label: "Add to queue",
+            source: (),
+            url: (),
+            submit: "Add",
+        },
+        add: button("add", "Add test clip"),
+    };
     Page {
         head: Head::new("Watch Party"),
         body: Body {

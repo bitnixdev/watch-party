@@ -1,3 +1,4 @@
+mod ingest;
 mod ladder;
 mod media;
 mod room;
@@ -14,7 +15,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use room::{Command, DURATION, Report};
+use room::{Command, Report};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -35,9 +36,17 @@ enum Input {
     Join,
     Leave,
     Report(Report),
+    #[serde(skip)]
+    Recheck(String),
     Command(Command),
-    Ping { sent: f64 },
-    Policy { id: String, request: u64 },
+    Ping {
+        sent: f64,
+    },
+    Policy {
+        id: String,
+        request: u64,
+        entry: Option<u64>,
+    },
 }
 
 struct Event {
@@ -59,9 +68,30 @@ fn millis(start: Instant) -> u64 {
     start.elapsed().as_millis() as u64
 }
 
-fn snapshot(store: &Store) -> String {
+fn snapshot(store: &Store, sessions: &media::Sessions) -> String {
     let r = &store.room;
-    json!({"type":"state","room":r.state,"anchor":r.anchor,"barrier":r.barrier,
+    let s = &r.state;
+    let recent = s.history.iter().rev().take(12).copied().collect::<Vec<_>>();
+    let entries = s
+        .queue
+        .iter()
+        .chain(&recent)
+        .filter_map(|id| {
+            let key = s.sources.get(id)?;
+            Some((id.to_string(), r.catalog.assets.get(key)?.summary()))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let policies = sessions.publish(s.entry, r.current());
+    let lib = &r.catalog.library;
+    let library = lib
+        .files
+        .iter()
+        .map(|(id, path)| json!({"id":id,"title":ingest::title(path)}))
+        .collect::<Vec<_>>();
+    json!({"type":"state","room":{"queue":s.queue,"generation":s.generation,"entry":s.entry,"position":s.position,
+        "revision":s.revision,"playing":s.playing,"entries":entries,"recent":recent},
+        "library":library,"youtube":lib.proxy.is_some(),"duration":r.duration(),"policies":policies,
+        "anchor":r.anchor,"barrier":r.barrier,
            "active":r.active(),"waiting":if r.anchor.is_none() { r.waiting() } else { vec![] }})
     .to_string()
 }
@@ -71,7 +101,9 @@ fn coordinate(
     start: Instant,
     events: mpsc::Receiver<Event>,
     states: watch::Sender<String>,
+    sessions: media::Sessions,
 ) -> Result<()> {
+    let mut worker = ingest::Worker::default();
     loop {
         let event = match events.recv_timeout(Duration::from_millis(40)) {
             Ok(event) => Some(event),
@@ -92,17 +124,26 @@ fn coordinate(
                 Input::Join => store.room.join(viewer, now),
                 Input::Leave => store.room.leave(viewer),
                 Input::Report(r) => store.room.report(viewer, r, now),
+                Input::Recheck(digest) => {
+                    let catalog = &mut store.room.catalog;
+                    for (key, asset) in &catalog.assets {
+                        if asset.digest.as_ref() == Some(&digest) {
+                            catalog.checks.insert(key.clone());
+                        }
+                    }
+                }
                 Input::Command(cmd) => command = Some(cmd),
                 Input::Ping { .. } | Input::Policy { .. } => unreachable!(),
             }
         }
+        worker.poll(&mut store.room.catalog, &store.room.state);
         let ok = store.update(now, viewer, command)?;
         // An idle clock tick or heartbeat shouldn't serialize the whole queue.
         if revision != store.room.state.revision
             || active != store.room.active()
             || (store.room.anchor.is_none() && waiting != store.room.waiting())
         {
-            states.send_replace(snapshot(&store));
+            states.send_replace(snapshot(&store, &sessions));
         }
         if let Some(reply) = reply {
             let _ = reply.send(ok);
@@ -137,8 +178,7 @@ async fn session(mut socket: WebSocket, mut service: Service) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let viewer = NEXT.fetch_add(1, Ordering::Relaxed);
     let bytes = Arc::new(AtomicU64::new(0));
-    let hello =
-        json!({"type":"hello","viewer":viewer,"duration":DURATION,"policies":&*media::POLICIES});
+    let hello = json!({"type":"hello","viewer":viewer});
     if !send(&mut socket, hello.to_string()).await {
         return;
     }
@@ -157,8 +197,8 @@ async fn session(mut socket: WebSocket, mut service: Service) {
                     continue;
                 };
                 let Ok(input) = serde_json::from_str::<Input>(&data) else { continue };
-                if let Input::Policy{id,request} = input {
-                    let url=service.sessions.select(viewer,&id,bytes.clone());
+                if let Input::Policy{id,request,entry} = input {
+                    let url=service.sessions.select(viewer,entry,&id,bytes.clone());
                     let policy=json!({"type":"policy","request":request,"id":id,"url":url});
                     if !send(&mut socket,policy.to_string()).await {break;}
                     continue;
@@ -197,14 +237,22 @@ async fn main() -> Result<()> {
         .parse::<u16>()?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let origin = format!("http://{}", listener.local_addr()?);
+    let library = ingest::Library::open(
+        std::env::var_os("WATCH_LIBRARY").map(Into::into),
+        std::env::var("WATCH_YOUTUBE_PROXY").ok(),
+    )?;
     fs::create_dir_all(".watch-party")?;
     let lock = fs::File::create(".watch-party/room.lock")?;
     lock.try_lock()?;
-    let store = Store::open(rusqlite::Connection::open(".watch-party/room.sqlite")?)?;
-    let (states, state) = watch::channel(snapshot(&store));
+    ingest::init()?;
+    let mut store = Store::open(rusqlite::Connection::open(".watch-party/room.sqlite")?)?;
+    store.room.catalog.library = library;
+    let sessions = media::Sessions::default();
+    let (states, state) = watch::channel(snapshot(&store, &sessions));
     let (events, rx) = mpsc::sync_channel(256);
     let start = Instant::now();
-    let writer = tokio::task::spawn_blocking(move || coordinate(store, start, rx, states));
+    let media = sessions.clone();
+    let writer = tokio::task::spawn_blocking(move || coordinate(store, start, rx, states, media));
     let app = Router::new()
         .route("/", get(ui::page))
         .route(
@@ -235,7 +283,7 @@ async fn main() -> Result<()> {
         .route("/hls/{viewer}/{version}/{*path}", get(media::serve))
         .with_state(Service {
             origin: origin.clone(),
-            sessions: media::Sessions::default(),
+            sessions,
             start,
             events,
             state,

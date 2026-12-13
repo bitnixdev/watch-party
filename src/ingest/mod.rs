@@ -1,0 +1,282 @@
+mod prepare;
+mod source;
+pub use prepare::init;
+
+use crate::{ladder::VIDEO, room::Playback};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use source::Source;
+pub use source::{Library, title};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+fn hash(value: &[u8]) -> String {
+    hex::encode(Sha256::digest(value))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Track {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub peak: u64,
+    pub codec: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Asset {
+    source: Source,
+    pub title: String,
+    pub digest: Option<String>,
+    #[serde(default)]
+    missing_original: bool,
+    pub duration: u64,
+    width: u32,
+    height: u32,
+    audio: bool,
+    pub tracks: Vec<Track>,
+    pub preview: bool,
+    pub error: Option<String>,
+    #[serde(default)]
+    failures: u8,
+}
+
+impl Asset {
+    fn new(source: Source, title: String) -> Self {
+        Self {
+            source,
+            title,
+            digest: None,
+            missing_original: false,
+            duration: 0,
+            width: 0,
+            height: 0,
+            audio: false,
+            tracks: vec![],
+            preview: false,
+            error: None,
+            failures: 0,
+        }
+    }
+    pub fn playable(&self) -> bool {
+        self.tracks.iter().any(|t| t.name == "audio") && self.tracks.iter().any(|t| t.height > 0)
+    }
+    // Preserve aspect ratio. A source smaller than 144p gets a native-size baseline.
+    fn plan(&self) -> Vec<(String, u32, u32, u32)> {
+        let mut plan = vec![("audio".into(), 0, 0, 48)];
+        for (max_w, max_h, rate) in VIDEO {
+            let scale = (max_w as f64 / self.width as f64)
+                .min(max_h as f64 / self.height as f64)
+                .min(1.);
+            let w = ((self.width as f64 * scale).round() as u32 & !1).max(2);
+            let h = ((self.height as f64 * scale).round() as u32 & !1).max(2);
+            plan.push((max_h.to_string(), w, h, rate));
+            if scale >= 1. {
+                break;
+            }
+        }
+        plan
+    }
+
+    fn next(&self) -> Option<Job> {
+        if self.error.is_some() {
+            return None;
+        }
+        if self.digest.is_none() || self.missing_original {
+            return Some(Job::Acquire);
+        }
+        let missing = self
+            .plan()
+            .into_iter()
+            .find(|(name, ..)| !self.tracks.iter().any(|t| t.name == *name));
+        if let Some((name, w, h, rate)) = missing {
+            return Some(Job::Encode { name, w, h, rate });
+        }
+        (!self.preview).then_some(Job::Preview)
+    }
+
+    pub fn folder(&self, name: &str) -> PathBuf {
+        let recipe = if name == "preview" {
+            "jpeg-160x90-5s-4x4-v1".to_string()
+        } else {
+            format!(
+                "fmp4-4s-v1-{:?}",
+                self.plan().into_iter().find(|v| v.0 == name)
+            )
+        };
+        PathBuf::from(".watch-party/artifacts")
+            .join(self.digest.as_deref().unwrap())
+            .join(hash(recipe.as_bytes()))
+    }
+
+    pub fn summary(&self) -> serde_json::Value {
+        let stage = match self.next() {
+            _ if self.error.is_some() => "Failed".to_string(),
+            Some(Job::Acquire) => match self.source {
+                Source::Youtube { .. } => "Downloading video",
+                Source::Local { .. } => "Reading video",
+            }
+            .into(),
+            Some(Job::Check) => "Checking cache".into(),
+            Some(Job::Encode { name, .. }) => {
+                if name == "audio" {
+                    "Preparing audio".into()
+                } else {
+                    format!("Preparing {name}p")
+                }
+            }
+            Some(Job::Preview) => "Making previews".into(),
+            None => "Ready".into(),
+        };
+        json!({"title":self.title,"duration":self.duration,"stage":stage,"playable":self.playable(),
+            "qualities":self.tracks.iter().filter(|t|t.height>0).map(|t|t.height).collect::<Vec<_>>(),
+            "preview":self.preview,"error":self.error,
+            "steps":if self.duration>0 {Some([self.tracks.len()+usize::from(self.preview),self.plan().len()+1])}else{None}})
+    }
+}
+
+enum Job {
+    Check,
+    Acquire,
+    Encode {
+        name: String,
+        w: u32,
+        h: u32,
+        rate: u32,
+    },
+    Preview,
+}
+
+#[derive(Clone, Default)]
+pub struct Catalog {
+    pub library: Library,
+    pub assets: BTreeMap<String, Asset>,
+    pub dirty: BTreeSet<String>,
+    pub checks: BTreeSet<String>,
+}
+
+impl Catalog {
+    pub fn enqueue(&mut self, value: &str) -> Option<String> {
+        let (key, asset) = self.library.resolve(value)?;
+        if !self.assets.contains_key(&key) {
+            self.assets.insert(key.clone(), asset);
+            self.dirty.insert(key.clone());
+        } else if self.assets[&key].digest.is_some() {
+            self.checks.insert(key.clone());
+        }
+        Some(key)
+    }
+
+    pub fn retry(&mut self, key: &str) -> Option<()> {
+        let asset = self.assets.get_mut(key)?;
+        asset.error.take()?;
+        asset.failures = 0;
+        self.dirty.insert(key.into());
+        Some(())
+    }
+
+    pub fn reconcile(&mut self) {
+        for (key, asset) in &mut self.assets {
+            if asset.digest.is_some() {
+                prepare::reconcile(asset);
+                self.dirty.insert(key.clone());
+            }
+        }
+    }
+}
+
+// The process-wide room lock is the worker lease. The persisted asset records
+// completed steps, not a volatile "running" flag. After a crash the first missing
+// artifact is requeued. Re-evaluate queue priority between bounded subprocesses.
+#[derive(Default)]
+pub struct Worker {
+    running: Option<(String, mpsc::Receiver<Result<Asset, String>>)>,
+    cooldown: BTreeMap<String, Instant>,
+}
+impl Worker {
+    pub fn poll(&mut self, catalog: &mut Catalog, state: &Playback) {
+        if let Some((key, rx)) = &self.running {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => Err("Preparation stopped unexpectedly. Retry this entry.".into()),
+            };
+            let asset = catalog.assets.get_mut(key).unwrap();
+            match result {
+                Ok(mut updated) => {
+                    updated.failures = 0;
+                    *asset = updated;
+                    self.cooldown.remove(key);
+                }
+                Err(message) => {
+                    asset.failures += 1;
+                    if asset.failures < 3 {
+                        self.cooldown.insert(
+                            key.clone(),
+                            Instant::now() + Duration::from_secs(1 << asset.failures),
+                        );
+                    } else {
+                        asset.error = Some(message);
+                    }
+                }
+            }
+            catalog.dirty.insert(key.clone());
+            self.running = None;
+        }
+        let start = state
+            .queue
+            .iter()
+            .position(|id| Some(*id) == state.entry)
+            .unwrap_or(0);
+        let keys = state.queue[start..]
+            .iter()
+            .chain(&state.queue[..start])
+            .filter_map(|id| state.sources.get(id));
+        let next = keys
+            .filter_map(|key| {
+                if self
+                    .cooldown
+                    .get(key)
+                    .is_some_and(|when| *when > Instant::now())
+                {
+                    return None;
+                }
+                let asset = catalog.assets.get(key)?;
+                let job = if catalog.checks.contains(key)
+                    && asset.digest.is_some()
+                    && asset.error.is_none()
+                {
+                    Job::Check
+                } else {
+                    asset.next()?
+                };
+                let priority = if !asset.playable() {
+                    0
+                } else if matches!(job, Job::Preview) {
+                    2
+                } else {
+                    1
+                };
+                Some((priority, key, asset, job))
+            })
+            .min_by_key(|v| v.0);
+        let Some((_, key, asset, job)) = next else {
+            return;
+        };
+        catalog.checks.remove(key);
+        let library = catalog.library.clone();
+        let asset = asset.clone();
+        let (tx, rx) = mpsc::channel();
+        self.running = Some((key.clone(), rx));
+        std::thread::spawn(move || {
+            let result = prepare::run(asset, job, &library);
+            let _ = tx.send(result);
+        });
+    }
+}

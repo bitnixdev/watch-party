@@ -1,0 +1,496 @@
+use super::{Asset, Job, Library, Source, Track, source};
+use crate::store::Result;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{Read, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Duration,
+};
+use tempfile::TempDir;
+use wait_timeout::ChildExt;
+
+const ROOT: &str = ".watch-party";
+const FORMATS: &str = "mov,matroska,webm,avi";
+fn original(digest: &str) -> PathBuf {
+    Path::new(ROOT).join("sources").join(digest)
+}
+
+static RESERVE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+fn space_for(bytes: u64) -> bool {
+    let reserve = *RESERVE.get().unwrap_or(&1_000_000_000);
+    fs2::available_space(ROOT)
+        .is_ok_and(|available| available.saturating_sub(reserve) >= bytes && available > reserve)
+}
+
+pub fn init() -> Result<()> {
+    if let Ok(mb) = std::env::var("WATCH_RESERVE_MB") {
+        let reserve = mb
+            .parse::<u64>()?
+            .checked_mul(1_000_000)
+            .ok_or("invalid WATCH_RESERVE_MB")?;
+        let _ = RESERVE.set(reserve);
+    }
+    fs::create_dir_all(".watch-party/sources")?;
+    fs::create_dir_all(".watch-party/artifacts")?;
+    let work = Path::new(".watch-party/work");
+    fs::create_dir_all(work)?;
+    // The room lock excludes another publisher. Never purge unrelated files.
+    for entry in fs::read_dir(work)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir()
+            && entry.file_name().to_string_lossy().starts_with("prepare-")
+        {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn run_tool(cmd: &mut Command, timeout: u64) -> Result<Vec<u8>> {
+    let mut out = tempfile::tempfile_in(".watch-party/work")?;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(out.try_clone()?)
+        .spawn()?;
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.wait_timeout(Duration::from_secs(1))? {
+            break status;
+        }
+        if start.elapsed().as_secs() >= timeout || !space_for(0) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("worker time or space limit reached".into());
+        }
+    };
+    if !status.success() {
+        return Err("tool failed".into());
+    }
+    std::io::Seek::rewind(&mut out)?;
+    let mut bytes = Vec::new();
+    out.take(1 << 20).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+pub fn run(mut asset: Asset, job: Job, library: &Library) -> std::result::Result<Asset, String> {
+    if !matches!(job, Job::Check) && !space_for(0) {
+        return Err("Cache space reserve reached. Free space and retry.".into());
+    }
+    let tmp = tempfile::Builder::new()
+        .prefix("prepare-")
+        .tempdir_in(".watch-party/work")
+        .map_err(|_| "Cannot create working files. Check free space.")?;
+    match job {
+        Job::Check => reconcile(&mut asset),
+        Job::Acquire => {
+            acquire(&mut asset,library,&tmp).map_err(|error| {
+                if error.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::StorageFull) {
+                    return "Not enough space for a source copy. Free space and retry.";
+                }
+                match &asset.source {
+                    Source::Local{..}=>"Cannot read this video. Check the library file and format, then add it again.",
+                    Source::Youtube{..}=>"Download failed. Check availability, the filtering proxy and yt-dlp, then retry.",
+                }
+            })?;
+        }
+        Job::Encode { name, w, h, rate } => {
+            let dest = asset.folder(&name);
+            let track = match inspect(&dest, &name, w, h, asset.duration) {
+                Ok(existing) => existing,
+                Err(_) => {
+                    encode(&asset, tmp.path(), &name, w, h, rate)
+                        .map_err(|_| "Encoding failed. Check FFmpeg and free space, then retry.")?;
+                    seal(tmp.path())
+                        .map_err(|_| "Cannot record segment sizes. Check cache space.")?;
+                    let track = inspect(tmp.path(), &name, w, h, asset.duration)
+                        .map_err(|_| "Incomplete rendition. Retry preparation.")?;
+                    publish(tmp, &dest)
+                        .map_err(|_| "Cannot publish media. Check cache permissions.")?;
+                    track
+                }
+            };
+            asset.tracks.push(track);
+        }
+        Job::Preview => {
+            let dest = asset.folder("preview");
+            if !previews_valid(&dest, asset.duration) {
+                previews(&asset, tmp.path())
+                    .map_err(|_| "Preview generation failed. Playback is available.")?;
+                publish(tmp, &dest)
+                    .map_err(|_| "Cannot publish previews. Playback is available.")?;
+            }
+            asset.preview = true;
+        }
+    }
+    Ok(asset)
+}
+
+fn publish(tmp: TempDir, dest: &Path) -> Result<()> {
+    fs::create_dir_all(dest.parent().unwrap())?;
+    if dest.exists() {
+        fs::remove_dir_all(dest)?;
+    }
+    fs::rename(tmp.path(), dest)?;
+    Ok(())
+}
+
+fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
+    let staged = tmp.path().join("source");
+    match &asset.source {
+        Source::Local { id, version } => {
+            let path = library.files.get(id).ok_or("missing")?;
+            if source::version(path).as_ref() != Some(version) {
+                return Err("changed".into());
+            }
+            let mut input = File::options()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path)?;
+            if !input.metadata()?.is_file() {
+                return Err("not regular".into());
+            }
+            if !space_for(input.metadata()?.len()) {
+                return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
+            }
+            std::io::copy(&mut input, &mut File::create(&staged)?)?;
+            if source::version(path).as_ref() != Some(version) {
+                return Err("changed".into());
+            }
+        }
+        Source::Youtube { id } => {
+            let proxy = library.proxy.as_deref().ok_or("disabled")?;
+            // Only a normalized ID reaches the downloader. Require direct HTTPS
+            // tracks so no manifest can hand network fetching to a media decoder.
+            let out=run_tool(Command::new("yt-dlp").current_dir(tmp.path())
+                .env_remove("NO_PROXY").env_remove("no_proxy")
+                .args(["--ignore-config","--no-plugin-dirs","--no-playlist","--no-cache-dir",
+                    "--proxy",proxy,"--socket-timeout","20","--retries","2","--no-simulate",
+                    "--print","after_move:%(title)s","--merge-output-format","mkv",
+                    "-f","bv[height<=1080][protocol=https]+ba[protocol=https]/b[height<=1080][protocol=https]",
+                    "-o","video.%(ext)s","--"])
+                .arg(format!("https://www.youtube.com/watch?v={id}")),3600)?;
+            let file = fs::read_dir(tmp.path())?
+                .flatten()
+                .find(|entry| entry.file_name().to_string_lossy().starts_with("video."))
+                .ok_or("no media")?;
+            fs::rename(file.path(), &staged)?;
+            let title = String::from_utf8_lossy(&out)
+                .trim()
+                .chars()
+                .take(150)
+                .collect::<String>();
+            if !title.is_empty() {
+                asset.title = title;
+            }
+        }
+    }
+    let mut hash = Sha256::new();
+    let mut f = File::open(&staged)?;
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        let n = f.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    let digest = hex::encode(hash.finalize());
+    if asset.digest.as_ref().is_some_and(|old| old != &digest) {
+        return Err("source version changed".into());
+    }
+    let output = run_tool(
+        Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-format_whitelist",
+                FORMATS,
+                "-show_entries",
+                "stream=codec_type,width,height,duration:stream_side_data=rotation:format=duration",
+                "-of",
+                "json",
+            ])
+            .arg(&staged),
+        60,
+    )?;
+    let probe: serde_json::Value = serde_json::from_slice(&output)?;
+    let streams = probe["streams"].as_array().ok_or("missing streams")?;
+    let video = streams
+        .iter()
+        .find(|s| s["codec_type"] == "video")
+        .ok_or("no video")?;
+    let dimension = |key: &str| {
+        video[key]
+            .as_u64()
+            .filter(|v| (2..=8192).contains(v))
+            .map(|v| v as u32)
+            .ok_or("bad dimensions")
+    };
+    asset.width = dimension("width")?;
+    asset.height = dimension("height")?;
+    if video["side_data_list"][0]["rotation"].as_i64().unwrap_or(0) % 180 != 0 {
+        std::mem::swap(&mut asset.width, &mut asset.height);
+    }
+    let duration = video["duration"]
+        .as_str()
+        .or_else(|| probe["format"]["duration"].as_str())
+        .ok_or("no duration")?
+        .parse::<f64>()?;
+    if !(0.1..=86400.).contains(&duration) {
+        return Err("invalid duration".into());
+    }
+    asset.duration = (duration * 1000.).round() as u64;
+    asset.audio = streams.iter().any(|s| s["codec_type"] == "audio");
+    let path = original(&digest);
+    if !path.exists() {
+        fs::rename(staged, path)?;
+    }
+    asset.digest = Some(digest);
+    reconcile(asset);
+    Ok(())
+}
+
+fn ffmpeg(asset: &Asset) -> Command {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-filter_threads",
+        "2",
+        "-threads",
+        "2",
+    ]);
+    cmd.args([
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        FORMATS,
+        "-i",
+    ])
+    .arg(original(asset.digest.as_deref().unwrap()));
+    cmd
+}
+
+fn encode(asset: &Asset, dir: &Path, name: &str, w: u32, h: u32, rate: u32) -> Result<()> {
+    let mut cmd = ffmpeg(asset);
+    let audio = name == "audio";
+    let mut seconds = asset.duration as f64 / 1000.;
+    if audio {
+        if !asset.audio {
+            cmd.args([
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-map",
+                "1:a:0",
+            ]);
+        } else {
+            cmd.args(["-map", "0:a:0"]);
+        }
+        cmd.args([
+            "-af",
+            "aresample=48000:async=1:first_pts=0,apad",
+            "-ac",
+            "2",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "48k",
+        ]);
+        // Account for the AAC encoder's priming frame.
+        seconds -= 1024. / 48000.;
+    } else {
+        cmd.args([
+            "-map",
+            "0:v:0",
+            "-vf",
+            &format!("setpts=PTS-STARTPTS,fps=25,scale={w}:{h},setsar=1"),
+            "-c:v",
+            "libx264",
+            "-threads",
+            "3",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-profile:v",
+            "main",
+            "-level",
+            "4.0",
+            "-g",
+            "100",
+            "-sc_threshold",
+            "0",
+            "-bf",
+            "0",
+            "-b:v",
+            &format!("{rate}k"),
+            "-maxrate",
+            &format!("{rate}k"),
+            "-bufsize",
+            &format!("{}k", 2 * rate),
+        ]);
+    }
+    cmd.args([
+        "-t",
+        &seconds.to_string(),
+        "-f",
+        "hls",
+        "-hls_time",
+        "4",
+        "-hls_playlist_type",
+        "vod",
+        "-hls_segment_type",
+        "fmp4",
+        "-hls_segment_filename",
+    ])
+    .arg(dir.join("%d.m4s"))
+    .arg(dir.join("index.m3u8"));
+    run_tool(&mut cmd, 7200)?;
+    Ok(())
+}
+
+// The immutable manifest and segment lengths form a cheap integrity check on
+// startup. Avoid rereading every encoded byte on the coordinator's hot path.
+fn inventory(dir: &Path) -> Result<String> {
+    let mut sizes = std::collections::BTreeMap::new();
+    for file in fs::read_dir(dir)? {
+        let f = file?;
+        if f.path().extension().is_some_and(|s| s == "m4s") {
+            sizes.insert(
+                f.file_name().to_string_lossy().into_owned(),
+                f.metadata()?.len(),
+            );
+        }
+    }
+    let metadata = (
+        super::hash(&fs::read(dir.join("init.mp4"))?),
+        super::hash(&fs::read(dir.join("index.m3u8"))?),
+        sizes,
+    );
+    Ok(super::hash(&serde_json::to_vec(&metadata)?))
+}
+
+fn seal(dir: &Path) -> Result<()> {
+    fs::write(dir.join("inventory"), inventory(dir)?)?;
+    Ok(())
+}
+
+fn inspect(dir: &Path, name: &str, width: u32, height: u32, duration: u64) -> Result<Track> {
+    if fs::read_to_string(dir.join("inventory"))? != inventory(dir)? {
+        return Err("invalid inventory".into());
+    }
+    let text = fs::read_to_string(dir.join("index.m3u8"))?;
+    if !text.contains("#EXT-X-MAP:URI=\"init.mp4\"") || !text.contains("#EXT-X-ENDLIST") {
+        return Err("unpublished".into());
+    }
+    let init = fs::read(dir.join("init.mp4"))?;
+    if init.len() < 100 {
+        return Err("bad init".into());
+    }
+    let codec = if name == "audio" {
+        "mp4a.40.2".into()
+    } else {
+        let config = init
+            .windows(8)
+            .find(|b| &b[..4] == b"avcC")
+            .ok_or("not AVC")?;
+        format!("avc1.{}", hex::encode(&config[5..8]))
+    };
+    let mut bytes = init.len() as u64;
+    let mut peak = 0;
+    let mut elapsed = 0.;
+    let mut segments = 0;
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        if let Some(value) = line.strip_prefix("#EXTINF:") {
+            let len = value.trim_end_matches(',').parse::<f64>()?;
+            let file = format!("{segments}.m4s");
+            if lines.next() != Some(&file) || !(0.001..=4.1).contains(&len) {
+                return Err("bad playlist".into());
+            }
+            let path = dir.join(file);
+            let size = path.metadata()?.len();
+            if !(100..=16 * 1024 * 1024).contains(&size) {
+                return Err("bad segment".into());
+            }
+            peak = peak.max((size as f64 * 8. / len).ceil() as u64);
+            bytes += size;
+            elapsed += len;
+            segments += 1;
+        }
+    }
+    if segments == 0 || (elapsed * 1000. - duration as f64).abs() > 100. {
+        return Err("duration mismatch".into());
+    }
+    Ok(Track {
+        name: name.into(),
+        width,
+        height,
+        bytes,
+        peak,
+        codec,
+    })
+}
+
+pub fn reconcile(asset: &mut Asset) {
+    asset.missing_original = !original(asset.digest.as_deref().unwrap()).is_file();
+    asset.tracks = asset
+        .plan()
+        .into_iter()
+        .filter_map(|(name, w, h, _)| {
+            inspect(&asset.folder(&name), &name, w, h, asset.duration).ok()
+        })
+        .collect();
+    asset.preview = previews_valid(&asset.folder("preview"), asset.duration);
+}
+
+fn previews_valid(dir: &Path, duration: u64) -> bool {
+    dir.join("index.vtt").is_file()
+        && (0..duration.div_ceil(80000)).all(|i| {
+            dir.join(format!("{i}.jpg"))
+                .metadata()
+                .is_ok_and(|m| m.len() > 0)
+        })
+}
+
+fn time(ms: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        ms / 3600000,
+        ms / 60000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+
+fn previews(asset: &Asset, dir: &Path) -> Result<()> {
+    let mut cmd = ffmpeg(asset);
+    cmd.args(["-map","0:v:0","-vf","fps=1/5:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=4x4","-q:v","5","-start_number","0"]).arg(dir.join("%d.jpg"));
+    run_tool(&mut cmd, 3600)?;
+    let mut index = File::create(dir.join("index.vtt"))?;
+    writeln!(index, "WEBVTT\n")?;
+    for i in 0..asset.duration.div_ceil(5000) {
+        writeln!(
+            index,
+            "{} --> {}\n{}.jpg#xywh={},{},160,90\n",
+            time(i * 5000),
+            time(asset.duration.min((i + 1) * 5000)),
+            i / 16,
+            i % 4 * 160,
+            i / 4 % 4 * 90
+        )?;
+    }
+    if !previews_valid(dir, asset.duration) {
+        return Err("incomplete preview".into());
+    }
+    Ok(())
+}
