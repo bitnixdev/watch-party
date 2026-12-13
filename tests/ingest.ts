@@ -6,9 +6,9 @@ import { launch, cleanup, dir, url } from "./server";
 
 const library=join(dir,"library");
 const managed=join(dir,".watch-party");
-const file=join(library,"Motion.mp4");
+const file=join(library,"Motion.mkv");
 async function generate(seconds:number) {
-  const result=Bun.spawn(["ffmpeg","-loglevel","error","-y","-f","lavfi","-i","testsrc2=size=320x180:rate=25",
+  const result=Bun.spawn(["ffmpeg","-loglevel","error","-y","-f","lavfi","-i","testsrc2=size=320x180:rate=60",
     "-t",String(seconds),"-c:v","libx264","-pix_fmt","yuv420p",file],{stderr:"inherit"});
   assert.equal(await result.exited,0);
 }

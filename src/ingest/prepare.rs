@@ -40,6 +40,16 @@ pub fn init(reserve_mb: Option<u64>) -> Result<()> {
     fs::create_dir_all(".watch-party/artifacts")?;
     let work = Path::new(".watch-party/work");
     fs::create_dir_all(work)?;
+    if cfg!(target_os = "macos") && !sandbox::isolated() {
+        eprintln!(
+            "On-demand H.264: {}",
+            if *windows::HARDWARE {
+                "VideoToolbox"
+            } else {
+                "libx264"
+            }
+        );
+    }
     // The room lock excludes another publisher. Never purge unrelated files.
     for entry in fs::read_dir(work)? {
         let entry = entry?;
@@ -415,12 +425,29 @@ fn encode(
             "1:90000",
             "-force_key_frames",
             "expr:gte(t,n_forced*4)",
-            "-c:v",
-            "libx264",
-            "-threads",
-            "3",
-            "-preset",
-            "veryfast",
+        ]);
+        if asset.on_demand() && *windows::HARDWARE {
+            cmd.args([
+                "-c:v",
+                "h264_videotoolbox",
+                "-allow_sw",
+                "0",
+                "-realtime",
+                "1",
+            ]);
+        } else {
+            cmd.args([
+                "-c:v",
+                "libx264",
+                "-threads",
+                "3",
+                "-preset",
+                "veryfast",
+                "-sc_threshold",
+                "0",
+            ]);
+        }
+        cmd.args([
             "-pix_fmt",
             "yuv420p",
             "-profile:v",
@@ -429,8 +456,6 @@ fn encode(
             "4.2",
             "-g",
             "9999",
-            "-sc_threshold",
-            "0",
             "-bf",
             "0",
             "-b:v",
@@ -462,6 +487,24 @@ fn encode(
     .arg(sandbox::output(dir).join("index.m3u8"));
     run_tool(&mut cmd, if asset.on_demand() { 60 } else { 7200 })?;
     sandbox::validate(dir)?;
+    if !audio {
+        let playlist = dir.join("index.m3u8");
+        let mut text = String::new();
+        let mut index = 0;
+        for line in fs::read_to_string(&playlist)?.lines() {
+            if line.starts_with("#EXTINF:") {
+                let mut header = [0; 128];
+                let n = File::open(dir.join(format!("{index}.m4s")))?.read(&mut header)?;
+                let duration = windows::fragment_duration(&mut header[..n])?;
+                text.push_str(&format!("#EXTINF:{duration:.6},"));
+                index += 1;
+            } else {
+                text.push_str(line);
+            }
+            text.push('\n');
+        }
+        fs::write(playlist, text)?;
+    }
     Ok(())
 }
 

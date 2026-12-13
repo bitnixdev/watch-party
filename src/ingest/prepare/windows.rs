@@ -11,6 +11,42 @@ use std::{
 };
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
+// Pick one encoder for the whole process. Switching encoders between
+// windows would make later fragments incompatible with the cached init.
+pub(super) static HARDWARE: LazyLock<bool> = LazyLock::new(|| {
+    if !cfg!(target_os = "macos")
+        || super::sandbox::isolated()
+        || std::env::var_os("WATCH_SOFTWARE_ONLY").is_some()
+    {
+        return false;
+    }
+    let mut probe = std::process::Command::new("ffmpeg");
+    probe.args([
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=s=256x144:r=60",
+        "-frames:v",
+        "1",
+        "-c:v",
+        "h264_videotoolbox",
+        "-allow_sw",
+        "0",
+        "-profile:v",
+        "main",
+        "-level",
+        "4.2",
+        "-bf",
+        "0",
+        "-f",
+        "null",
+        "-",
+    ]);
+    super::run_tool(&mut probe, 5).is_ok()
+});
+
 const SEGMENT_MS: u64 = 4000;
 // Two 4s segments span exactly 375 AAC frames at 48kHz.
 pub const WINDOW_MS: u64 = SEGMENT_MS * 2;
@@ -42,6 +78,8 @@ pub fn tracks(asset: &Asset) -> Vec<Track> {
                 peak: bps * 5 / 4,
                 codec: if height == 0 {
                     "mp4a.40.2"
+                } else if *HARDWARE {
+                    "avc1.4d002a"
                 } else {
                     "avc1.4d402a"
                 }
@@ -128,7 +166,11 @@ impl Window {
         };
         let dir = asset
             .folder(name)
-            .with_extension("windows-v1")
+            .with_extension(if *HARDWARE && !matches!(name, "audio" | "preview") {
+                "windows-vt-v1"
+            } else {
+                "windows-v1"
+            })
             .join(start.to_string());
         Ok(Self {
             dir,
@@ -218,6 +260,21 @@ fn mp4_box<'a>(mut data: &'a mut [u8], kind: &[u8; 4]) -> Result<&'a mut [u8]> {
     Err("missing fMP4 box".into())
 }
 
+// FFmpeg may sum rounded packet durations for EXTINF (e.g. 240 × 16 ms
+// for 60 fps WebM). The fragment index uses actual timestamp differences.
+pub(super) fn fragment_duration(data: &mut [u8]) -> Result<f64> {
+    let sidx = mp4_box(data, b"sidx")?;
+    if sidx.len() < 44 || sidx[0] != 1 || sidx[30..32] != [0, 1] {
+        return Err("invalid fragment index".into());
+    }
+    let scale = u32::from_be_bytes(sidx[8..12].try_into()?);
+    let ticks = u32::from_be_bytes(sidx[36..40].try_into()?);
+    if scale == 0 || ticks == 0 {
+        return Err("invalid fragment timing".into());
+    }
+    Ok(f64::from(ticks) / f64::from(scale))
+}
+
 fn rebase(data: &mut [u8], seek_ms: u64, index: u64) -> Result<()> {
     let sidx = mp4_box(data, b"sidx")?;
     if sidx.len() < 20 || sidx[0] != 1 {
@@ -248,14 +305,16 @@ type Locks = HashMap<PathBuf, Weak<AsyncMutex<()>>>;
 static LOCKS: LazyLock<Mutex<Locks>> = LazyLock::new(Mutex::default);
 static ENCODERS: Semaphore = Semaphore::const_new(2);
 
-pub async fn read(asset: Arc<Asset>, name: &str, file: &str) -> Result<Vec<u8>> {
+pub async fn read(asset: Arc<Asset>, name: &str, file: &str) -> Result<Option<Vec<u8>>> {
     if file == "index.m3u8" {
-        return Ok(playlist(asset.duration, name == "audio", asset.fps));
+        return Ok(Some(playlist(asset.duration, name == "audio", asset.fps)));
     }
     if file == "index.vtt" {
-        return super::preview_index(&asset);
+        return super::preview_index(&asset).map(Some);
     }
-    let window = Window::new(&asset, name, file)?;
+    let Ok(window) = Window::new(&asset, name, file) else {
+        return Ok(None);
+    };
     let path = window.dir.join(&window.file);
     let lock = {
         let mut locks = LOCKS.lock().unwrap();
@@ -271,15 +330,18 @@ pub async fn read(asset: Arc<Asset>, name: &str, file: &str) -> Result<Vec<u8>> 
     if let Ok(data) = tokio::fs::read(&path).await
         && !data.is_empty()
     {
-        return Ok(data);
+        return Ok(Some(data));
     }
     let slot = ENCODERS.acquire().await?;
     tokio::task::spawn_blocking(move || {
         // Cancellation of an HTTP request must not release either lock while
         // FFmpeg is running or another viewer could publish the same window.
         let (_guard, _slot) = (guard, slot);
-        window.generate(&asset)?;
-        Ok(fs::read(path)?)
+        if let Err(error) = window.generate(&asset) {
+            eprintln!("HLS {} at {} ms: {error}", window.name, window.start);
+            return Err(error);
+        }
+        Ok(Some(fs::read(path)?))
     })
     .await?
 }

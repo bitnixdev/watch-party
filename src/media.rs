@@ -236,10 +236,11 @@ pub async fn serve(
     let content = if session.asset.is_some() && path != "master.m3u8" {
         session.disk(&path, &service, viewer).await
     } else {
-        session.file(&path)
+        session.file(&path).ok_or(StatusCode::NOT_FOUND)
     };
-    let Some((data, mime)) = content else {
-        return StatusCode::NOT_FOUND.into_response();
+    let (data, mime) = match content {
+        Ok(content) => content,
+        Err(status) => return status.into_response(),
     };
     session.response(data, mime, &headers).map(|body| {
         Body::new(body.map_frame(move |frame| {
@@ -255,9 +256,9 @@ impl Subscription {
         path: &str,
         service: &Service,
         viewer: u64,
-    ) -> Option<(Bytes, &'static str)> {
-        let asset = self.asset.as_ref()?;
-        let (track, file) = path.split_once('/')?;
+    ) -> Result<(Bytes, &'static str), StatusCode> {
+        let asset = self.asset.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+        let (track, file) = path.split_once('/').ok_or(StatusCode::NOT_FOUND)?;
         let numbered = |ext: &str| {
             file.strip_suffix(ext)
                 .is_some_and(|n| n.parse::<u32>().is_ok())
@@ -268,7 +269,7 @@ impl Subscription {
             } else if numbered(".jpg") {
                 "image/jpeg"
             } else {
-                return None;
+                return Err(StatusCode::NOT_FOUND);
             }
         } else if self.policy.tracks.iter().any(|t| t == track) {
             if file == "index.m3u8" {
@@ -280,28 +281,33 @@ impl Subscription {
                     "video/mp4"
                 }
             } else {
-                return None;
+                return Err(StatusCode::NOT_FOUND);
             }
         } else {
-            return None;
+            return Err(StatusCode::NOT_FOUND);
         };
         // Check the subscription's track allowlist before spending any CPU.
         if asset.on_demand() && !windows::complete(asset, track) {
-            let data = windows::read(asset.clone(), track, file).await.ok()?;
-            return Some((Bytes::from(data), mime));
+            let data = windows::read(asset.clone(), track, file)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .ok_or(StatusCode::NOT_FOUND)?;
+            return Ok((Bytes::from(data), mime));
         }
         let bytes = match tokio::fs::read(asset.folder(track).join(file)).await {
             Ok(data) if !data.is_empty() => data,
             _ => {
                 let _ = service.events.try_send(crate::Event {
                     viewer,
-                    input: crate::Input::Recheck(asset.digest.clone()?),
+                    input: crate::Input::Recheck(
+                        asset.digest.clone().ok_or(StatusCode::NOT_FOUND)?,
+                    ),
                     reply: None,
                 });
-                return None;
+                return Err(StatusCode::NOT_FOUND);
             }
         };
-        Some((Bytes::from(bytes), mime))
+        Ok((Bytes::from(bytes), mime))
     }
 
     fn response(self, data: Bytes, mime: &str, headers: &HeaderMap) -> Response {
