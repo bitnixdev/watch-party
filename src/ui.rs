@@ -25,7 +25,7 @@ struct Head {
     title: &'static str,
     #[el(link, rel = "stylesheet", href = "/style.css")]
     style: (),
-    #[el(script, type = "module", src = "/client.js")]
+    #[el(script, type = "module", src = "/scripts/client.js")]
     script: (),
 }
 
@@ -71,6 +71,10 @@ struct Player {
     seek: (),
     #[el(div, class = "row controls")]
     controls: Controls,
+    #[el(p, id = "pending", role = "status")]
+    pending: (),
+    #[el(div, id = "settings")]
+    settings: (),
     #[el(p, id = "notice", role = "alert")]
     notice: (),
 }
@@ -83,6 +87,9 @@ struct Stage {
         bluth::attr::custom("playsinline", "")
     )]
     video: (),
+    #[el(span, id = "audio", hidden = true)]
+    #[default("Audio only")]
+    audio: &'static str,
     #[el(div, id = "gate")]
     gate: Gate,
 }
@@ -91,15 +98,22 @@ struct Stage {
 struct Gate {
     #[el(h2, id = "prompt")]
     prompt: &'static str,
+    #[el(div, id = "limit")]
+    limit: Limit,
+    #[el]
+    join: Button,
+}
+
+#[derive(Element)]
+struct Limit {
     #[el(label, for = "quality")]
     label: &'static str,
     #[el(select, id = "quality")]
-    #[el(option, value = "240")]
-    quality: &'static str,
+    quality: (),
     #[el(p, id = "estimate")]
     cost: (),
-    #[el]
-    join: Button,
+    #[el(p, id = "usage")]
+    usage: (),
 }
 
 #[derive(Element)]
@@ -146,18 +160,19 @@ fn button(class: &'static str, label: &'static str) -> Button {
 }
 
 pub async fn page() -> impl IntoResponse {
-    let gate = Gate::new(
-        "Join playback",
-        "Data limit",
-        "Data saver · 240p",
-        button("join", "Join playback"),
-    );
+    let gate = Gate {
+        prompt: "Join playback",
+        limit: Limit::new("Data limit"),
+        join: button("join", "Join playback"),
+    };
     let controls = Controls::new(button("play", "Play"), "Skip");
     let player = Player {
         stage: Stage::new(gate),
         status: Status::new("Connecting…"),
         controls,
         seek: (),
+        pending: (),
+        settings: (),
         notice: (),
     };
     let queue = Queue::new("Queue", button("add", "Add test clip"));

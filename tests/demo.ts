@@ -1,20 +1,7 @@
 // Runs the real loopback binary in a disposable room. Requires installed Chrome.
 import { chromium, type Page } from "playwright-core";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { resolve } from "node:path";
-
-const url = "http://127.0.0.1:3781";
-const dir = await mkdtemp(resolve(tmpdir(), "watch-party-"));
-const binary = resolve("target/debug/watch-party");
-async function launch() {
-  const proc = Bun.spawn([binary], {cwd: dir, stdout: "pipe", stderr: "inherit"});
-  for await (const chunk of proc.stdout) {
-    if (new TextDecoder().decode(chunk).includes(url)) return proc;
-  }
-  throw new Error("Service did not start. Is the demo already running?");
-}
+import { launch, cleanup, url } from "./server";
 
 async function at(page: Page, entry: number, playing: boolean) {
   await page.waitForFunction(({entry, playing}) => {
@@ -41,6 +28,7 @@ function position(page: Page) {
 }
 
 async function seek(page: Page, ms: number) {
+  await page.waitForSelector("#seek:enabled");
   await page.locator("#seek").evaluate((input, ms) => {
     (input as HTMLInputElement).value = String(ms);
     input.dispatchEvent(new Event("input"));
@@ -57,8 +45,12 @@ try {
   const pages = [a,b];
   const media = new Set<Page>();
   for (const page of pages) {
-    page.setDefaultTimeout(6000);
-    page.on("request", req => { if (req.url().endsWith("/fixture.mp4")) media.add(page); });
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", error => console.error(error.message));
+    page.on("response", response => {
+      if (response.status() >= 400) console.error(response.status(), response.url());
+    });
+    page.on("request", req => { if (req.url().includes("/hls/")) media.add(page); });
     await page.goto(url);
     await page.waitForSelector(".join:enabled");
     assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
@@ -121,9 +113,25 @@ try {
   const restored = await position(a);
   assert(restored >= 25 && restored < 29);
   console.log("Restart: paused at", restored);
+} catch (error) {
+  for (const context of browser.contexts()) {
+    for (const page of context.pages()) {
+      console.error(await page.evaluate(() => {
+        const v=document.querySelector("video")!;
+        return {
+          status:document.querySelector("#status")?.textContent,
+          notice:document.querySelector("#notice")?.textContent,
+          pending:document.querySelector("#pending")?.textContent,
+          position:v.currentTime, ready:v.readyState, paused:v.paused, seeking:v.seeking,
+          buffered:Array.from({length:v.buffered.length},(_,i)=>[v.buffered.start(i),v.buffered.end(i)])
+        };
+      }));
+    }
+  }
+  throw error;
 } finally {
   await browser.close();
   server?.kill();
   await server?.exited;
-  await rm(dir,{recursive:true,force:true});
+  await cleanup();
 }

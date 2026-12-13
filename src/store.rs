@@ -20,6 +20,18 @@ impl Store {
         db.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS operations (op TEXT PRIMARY KEY NOT NULL);")?;
+        // Milestone 1 stored only successful operations. Retries of rejected
+        // commands must also keep their outcome if the room subsequently changes.
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('operations') WHERE name='accepted')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            db.execute(
+                "ALTER TABLE operations ADD COLUMN accepted INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
         let data: Option<String> = db
             .query_row("SELECT state FROM room WHERE id=1", [], |row| row.get(0))
             .optional()?;
@@ -48,24 +60,33 @@ impl Store {
         let barrier = self.room.barrier;
         let mut accepted = true;
         let mut record = None;
-        if let Some(cmd) = command
-            && !self.db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM operations WHERE op=?1)",
-                [&cmd.op],
-                |r| r.get::<_, bool>(0),
-            )?
-        {
-            record = Some(cmd.op.clone());
-            accepted = self.room.apply(viewer, cmd, now).is_some();
-            if !accepted {
-                record = None;
+        if let Some(cmd) = command {
+            if cmd.op.is_empty() || cmd.op.len() > 128 {
+                accepted = false;
+            } else if let Some(previous) = self
+                .db
+                .query_row(
+                    "SELECT accepted FROM operations WHERE op=?1",
+                    [&cmd.op],
+                    |r| r.get(0),
+                )
+                .optional()?
+            {
+                accepted = previous;
+            } else {
+                record = Some(cmd.op.clone());
+                accepted = self.room.apply(viewer, cmd, now).is_some();
             }
         }
         self.room.tick(now);
         // Every automatic transport transition changes the anchor or barrier.
-        let changed =
-            record.is_some() || anchor != self.room.anchor || barrier != self.room.barrier;
-        if changed || (self.room.anchor.is_some() && now - self.checkpoint >= 2000) {
+        let changed = (accepted && record.is_some())
+            || anchor != self.room.anchor
+            || barrier != self.room.barrier;
+        if changed
+            || record.is_some()
+            || (self.room.anchor.is_some() && now - self.checkpoint >= 2000)
+        {
             if changed {
                 self.room.state.revision += 1;
             }
@@ -77,7 +98,10 @@ impl Store {
                 [serde_json::to_string(&saved)?],
             )?;
             if let Some(op) = record {
-                tx.execute("INSERT INTO operations VALUES (?1)", params![op])?;
+                tx.execute(
+                    "INSERT INTO operations(op,accepted) VALUES (?1,?2)",
+                    params![op, accepted],
+                )?;
             }
             tx.commit()?;
             self.checkpoint = now;

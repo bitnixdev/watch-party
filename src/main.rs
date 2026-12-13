@@ -1,3 +1,5 @@
+mod ladder;
+mod media;
 mod room;
 mod store;
 mod ui;
@@ -18,6 +20,7 @@ use serde_json::json;
 use std::{
     fs,
     sync::{
+        Arc,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
@@ -25,10 +28,6 @@ use std::{
 };
 use store::{Result, Store};
 use tokio::sync::{oneshot, watch};
-use tower_http::services::ServeFile;
-
-const ADDRESS: &str = "127.0.0.1:3781";
-const FIXTURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixture.mp4"));
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -38,6 +37,7 @@ enum Input {
     Report(Report),
     Command(Command),
     Ping { sent: f64 },
+    Policy { id: String, request: u64 },
 }
 
 struct Event {
@@ -49,6 +49,8 @@ struct Event {
 #[derive(Clone)]
 struct Service {
     start: Instant,
+    origin: String,
+    sessions: media::Sessions,
     events: mpsc::SyncSender<Event>,
     state: watch::Receiver<String>,
 }
@@ -91,7 +93,7 @@ fn coordinate(
                 Input::Leave => store.room.leave(viewer),
                 Input::Report(r) => store.room.report(viewer, r, now),
                 Input::Command(cmd) => command = Some(cmd),
-                Input::Ping { .. } => unreachable!(),
+                Input::Ping { .. } | Input::Policy { .. } => unreachable!(),
             }
         }
         let ok = store.update(now, viewer, command)?;
@@ -113,7 +115,7 @@ async fn upgrade(
     ws: WebSocketUpgrade,
     State(service): State<Service>,
 ) -> Response {
-    if headers.get("origin").and_then(|v| v.to_str().ok()) != Some(&format!("http://{ADDRESS}")) {
+    if headers.get("origin").and_then(|v| v.to_str().ok()) != Some(service.origin.as_str()) {
         return StatusCode::FORBIDDEN.into_response();
     }
     ws.max_message_size(4096)
@@ -134,7 +136,9 @@ async fn send(socket: &mut WebSocket, data: String) -> bool {
 async fn session(mut socket: WebSocket, mut service: Service) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let viewer = NEXT.fetch_add(1, Ordering::Relaxed);
-    let hello = json!({"type":"hello","viewer":viewer,"duration":DURATION,"bytes":FIXTURE.len()});
+    let bytes = Arc::new(AtomicU64::new(0));
+    let hello =
+        json!({"type":"hello","viewer":viewer,"duration":DURATION,"policies":&*media::POLICIES});
     if !send(&mut socket, hello.to_string()).await {
         return;
     }
@@ -153,8 +157,14 @@ async fn session(mut socket: WebSocket, mut service: Service) {
                     continue;
                 };
                 let Ok(input) = serde_json::from_str::<Input>(&data) else { continue };
+                if let Input::Policy{id,request} = input {
+                    let url=service.sessions.select(viewer,&id,bytes.clone());
+                    let policy=json!({"type":"policy","request":request,"id":id,"url":url});
+                    if !send(&mut socket,policy.to_string()).await {break;}
+                    continue;
+                }
                 if let Input::Ping{sent} = input {
-                    let pong = json!({"type":"pong","sent":sent,"now":millis(service.start)});
+                    let pong = json!({"type":"pong","sent":sent,"now":millis(service.start),"bytes":bytes.load(Ordering::Relaxed)});
                     if !send(&mut socket,pong.to_string()).await { break; }
                     continue;
                 }
@@ -163,13 +173,16 @@ async fn session(mut socket: WebSocket, mut service: Service) {
                 if service.events.try_send(Event{viewer,input,reply:Some(tx)}).is_err() { break; }
                 let Ok(ok) = rx.await else { break };
                 if op.is_some() || !ok {
+                    // Publish the authoritative result before unlocking this action.
+                    let state = service.state.borrow_and_update().clone();
+                    if !send(&mut socket,state).await { break; }
                     let ack = json!({"type":"ack","op":op,"ok":ok});
                     if !send(&mut socket,ack.to_string()).await { break; }
-                    service.state.mark_changed();
                 }
             }
         }
     }
+    service.sessions.remove(viewer);
     let _ = service.events.try_send(Event {
         viewer,
         input: Input::Leave,
@@ -179,10 +192,14 @@ async fn session(mut socket: WebSocket, mut service: Service) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let listener = tokio::net::TcpListener::bind(ADDRESS).await?;
+    let port = std::env::var("WATCH_PORT")
+        .unwrap_or_else(|_| "3781".into())
+        .parse::<u16>()?;
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    let origin = format!("http://{}", listener.local_addr()?);
     fs::create_dir_all(".watch-party")?;
-    let path = ".watch-party/fixture.mp4";
-    fs::write(path, FIXTURE)?;
+    let lock = fs::File::create(".watch-party/room.lock")?;
+    lock.try_lock()?;
     let store = Store::open(rusqlite::Connection::open(".watch-party/room.sqlite")?)?;
     let (states, state) = watch::channel(snapshot(&store));
     let (events, rx) = mpsc::sync_channel(256);
@@ -191,13 +208,15 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/", get(ui::page))
         .route(
-            "/client.js",
-            get(|| async {
-                (
-                    [("content-type", "text/javascript")],
-                    include_str!(concat!(env!("OUT_DIR"), "/client.js")),
-                )
-            }),
+            "/scripts/{name}",
+            get(
+                |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                    static SCRIPTS: include_dir::Dir<'_> =
+                        include_dir::include_dir!("$OUT_DIR/scripts");
+                    let file = SCRIPTS.get_file(name).ok_or(StatusCode::NOT_FOUND)?;
+                    Ok::<_, StatusCode>(([("content-type", "text/javascript")], file.contents()))
+                },
+            ),
         )
         .route(
             "/style.css",
@@ -213,13 +232,15 @@ async fn main() -> Result<()> {
             }),
         )
         .route("/room", get(upgrade))
-        .route_service("/fixture.mp4", ServeFile::new(path))
+        .route("/hls/{viewer}/{version}/{*path}", get(media::serve))
         .with_state(Service {
+            origin: origin.clone(),
+            sessions: media::Sessions::default(),
             start,
             events,
             state,
         });
-    println!("Watch Party: http://{ADDRESS}");
+    println!("Watch Party: {origin}");
     tokio::select! {
         result = axum::serve(listener,app).into_future() => result?,
         result = writer => result??,

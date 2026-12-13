@@ -1,0 +1,110 @@
+// Requires Chrome and Playwright WebKit on macOS (native HLS).
+import { chromium, webkit, type Page } from "playwright-core";
+import assert from "node:assert/strict";
+import { launch, cleanup, url } from "./server";
+
+function observe(page: Page) {
+  page.setDefaultTimeout(16000);
+  const requests: string[] = [];
+  const commands: string[] = [];
+  let served = 0;
+  page.on("request", r => {
+    if (r.url().includes("/hls/")) requests.push(new URL(r.url()).pathname);
+  });
+  page.on("websocket", ws => {
+    ws.on("framesent", ({payload}) => {
+      const msg = JSON.parse(payload.toString());
+      if (msg.type === "command") commands.push(msg.action);
+    });
+    ws.on("framereceived", ({payload}) => {
+      const msg = JSON.parse(payload.toString());
+      if (msg.type === "pong") served = msg.bytes;
+    });
+  });
+  return {requests,commands,bytes:()=>served};
+}
+
+async function playing(page: Page, audio: boolean) {
+  await page.waitForFunction(audio => {
+    const v=document.querySelector("video")!;
+    return !v.paused && !v.seeking && v.readyState >= 3 && v.currentTime > 0.3 &&
+      (v.videoHeight === 0) === audio;
+  }, audio);
+}
+
+function check(requests:string[],cap:number) {
+  const tracks = new Set(requests.filter(p=>p.endsWith(".m4s")).map(p=>p.split("/").at(-2)));
+  assert(tracks.has("audio"), "missing audio");
+  for (const track of tracks) if (track !== "audio") assert(Number(track)<=cap, "over cap: "+track);
+  assert.equal(tracks.size > 1,cap > 0);
+}
+
+const chrome=await chromium.launch({channel:"chrome"});
+const safari=await webkit.launch();
+const proc=await launch();
+try {
+  const mobile={isMobile:true,hasTouch:true};
+  const slow=await chrome.newPage({...mobile,viewport:{width:390,height:844}});
+  const fast=await safari.newPage({...mobile,viewport:{width:1024,height:768}});
+  const a=observe(slow), b=observe(fast);
+  await slow.addInitScript(() => {
+    Object.defineProperty(window,"localStorage",{get(){throw new Error("Storage disabled");}});
+  });
+  const cdp = await slow.context().newCDPSession(slow);
+  await Promise.all([slow,fast].map(async p=>{
+    await p.goto(url);
+    await p.waitForSelector(".join:enabled");
+    assert.equal(await p.inputValue("#quality"),"240");
+  }));
+  await fast.selectOption("#quality","720");
+  await fast.waitForSelector(".join:enabled");
+  assert.equal(a.requests.length+b.requests.length,0);
+  await cdp.send("Network.emulateNetworkConditions",{
+    offline:false,latency:140,downloadThroughput:55000,uploadThroughput:100000
+  });
+  await Promise.all([slow.tap(".join"),fast.tap(".join")]);
+  await fast.tap(".play");
+  await Promise.all([playing(slow,false),playing(fast,false)]);
+  await Bun.sleep(2000);
+  assert(await slow.locator("video").evaluate(v=>(v as HTMLVideoElement).currentSrc.startsWith("blob:")));
+  assert(await fast.locator("video").evaluate(v=>(v as HTMLVideoElement).currentSrc.endsWith(".m3u8")));
+  check(a.requests,240);
+  check(b.requests,720);
+  assert(a.bytes()>0 && b.bytes()>0);
+  console.log("Served HLS bytes at last ping: Chrome",a.bytes(),"WebKit",b.bytes());
+  await fast.selectOption("#quality","audio");
+  await playing(fast,true);
+  const master=b.requests.findLast(p=>p.endsWith("master.m3u8"))!;
+  const prefix=master.slice(0,master.lastIndexOf("/")+1);
+  check(b.requests.filter(p=>p.startsWith(prefix)),0);
+  const forbidden = await fetch(url + prefix + "144/0.m4s");
+  assert.equal(forbidden.status,404);
+  await fast.selectOption("#quality","144");
+  await playing(fast,false);
+  assert.equal((await fetch(url+master)).status,404);
+  assert.equal(await fast.locator("video").evaluate(v=>(v as HTMLVideoElement).videoHeight),144);
+  await slow.setViewportSize({width:844,height:390});
+  await fast.setViewportSize({width:768,height:1024});
+  for (const page of [fast,slow]) {
+    assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+  }
+  await Bun.sleep(1800);
+  const positions=await Promise.all([slow,fast].map(p=>p.locator("video").evaluate(v=>(v as HTMLVideoElement).currentTime)));
+  console.log("After audio-only and back:",positions);
+  assert(Math.abs(positions[0]-positions[1])<0.25);
+  assert.deepEqual(a.commands,[]);
+  assert.deepEqual(b.commands,["play"]);
+  await slow.selectOption("#quality","audio");
+  await playing(slow,true);
+  const audioMaster=a.requests.findLast(p=>p.endsWith("master.m3u8"))!;
+  check(a.requests.filter(p=>p.startsWith(audioMaster.slice(0,audioMaster.lastIndexOf("/")+1))),0);
+  await fast.reload();
+  await fast.waitForSelector(".join:enabled");
+  assert.equal(await fast.inputValue("#quality"),"144");
+  console.log("Touch layout, saved ceiling, cap enforcement and local quality switching passed");
+} finally {
+  await Promise.all([chrome.close(),safari.close()]);
+  proc.kill();
+  await proc.exited;
+  await cleanup();
+}

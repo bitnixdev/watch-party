@@ -42,7 +42,7 @@ pub enum Action {
     Pause,
     Seek { position: u64 },
     Skip,
-    Continue,
+    Continue { barrier: u64 },
 }
 
 #[derive(Debug, Deserialize)]
@@ -207,14 +207,16 @@ impl Room {
                         }
                         self.state.playing = true;
                     }
+                    Pause if !self.state.playing => (),
                     Pause => {
                         self.state.playing = false;
                         self.hold(self.position(now));
                     }
                     Seek { position } if position <= DURATION => self.select(Some(entry), position),
                     Skip => self.advance(entry),
-                    Continue
-                        if self.anchor.is_none()
+                    Continue { barrier }
+                        if barrier == self.barrier
+                            && self.anchor.is_none()
                             && self.state.playing
                             && self.viewers.get(&viewer).is_some_and(|v| v.ready) =>
                     {

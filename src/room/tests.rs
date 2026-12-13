@@ -116,7 +116,8 @@ fn seek_invalidates_old_reports_and_allows_tail() {
 fn expired_disconnected_and_rejoining_viewers() {
     let mut r = held();
     report(&mut r, 1, false, 3100);
-    act(&mut r, Continue, 3200);
+    let barrier = r.barrier;
+    act(&mut r, Continue { barrier }, 3200);
     assert_eq!(r.active(), [1]);
     r.join(2, 4000);
     report(&mut r, 2, false, 4100);
@@ -187,6 +188,47 @@ fn only_server_clock_advances_at_end() {
     assert_eq!(r.state.entry, Some(2));
     assert_eq!(r.state.generation, 3);
     assert_eq!(r.position(3000), 0);
+}
+
+#[test]
+fn delayed_continue_cannot_evict_peers_from_a_later_hold() {
+    let mut r = held();
+    let old = command(&r, Continue { barrier: r.barrier });
+    act(&mut r, Pause, 3050);
+    act(&mut r, Play, 3100);
+    report(&mut r, 1, false, 3150);
+    assert!(r.apply(1, old, 3200).is_none());
+    assert_eq!(r.active(), [1, 2]);
+    assert_eq!(r.waiting(), [2]);
+}
+
+#[test]
+fn rejection_stays_rejected_and_legacy_operations_stay_committed() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE operations(op TEXT PRIMARY KEY NOT NULL);
+        INSERT INTO operations VALUES ('Add');",
+    )
+    .unwrap();
+    let mut db = Store::open(conn).unwrap();
+    assert!(db.update(0, 1, Some(command(&db.room, Add))).unwrap());
+    assert_eq!(db.room.state.queue, [1]);
+    // Entry 2 doesn't exist yet. Retrying later must not remove a new entry.
+    assert!(
+        !db.update(1, 1, Some(command(&db.room, Remove { id: 2 })))
+            .unwrap()
+    );
+    let mut add = command(&db.room, Add);
+    add.op = "new".into();
+    db.update(2, 1, Some(add)).unwrap();
+    let mut db = Store::open(db.into_connection()).unwrap();
+    let revision = db.room.state.revision;
+    assert!(
+        !db.update(0, 2, Some(command(&db.room, Remove { id: 2 })))
+            .unwrap()
+    );
+    assert_eq!(db.room.state.queue, [1, 2]);
+    assert_eq!(db.room.state.revision, revision);
 }
 
 #[test]

@@ -1,0 +1,71 @@
+// Delay room traffic in both directions without slowing the local player.
+import { chromium } from "playwright-core";
+import assert from "node:assert/strict";
+import { launch, cleanup, url } from "./server";
+
+const browser = await chromium.launch({channel:"chrome"});
+const proc = await launch();
+try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const operations: string[] = [];
+  let lost = false;
+  let dropped = false;
+  await page.routeWebSocket("**/room", client => {
+    const server = client.connectToServer();
+    client.onMessage(async data => {
+      const msg = JSON.parse(data.toString());
+      if (msg.type === "command") operations.push(msg.op);
+      await Bun.sleep(250);
+      server.send(data);
+    });
+    server.onMessage(async data => {
+      const msg = JSON.parse(data.toString());
+      await Bun.sleep(250);
+      if (msg.type === "ack" && !lost) {
+        lost = true; // client retries after three seconds
+        return;
+      }
+      if (msg.type === "ack" && !dropped && msg.op !== operations[0]) {
+        dropped = true; // commit succeeded but the connection died before ack
+        await client.close();
+        await server.close();
+        return;
+      }
+      client.send(data);
+    });
+  });
+  await page.goto(url);
+  await page.waitForSelector(".join:enabled");
+  await page.evaluate(() => {
+    const add = document.querySelector<HTMLButtonElement>(".add")!;
+    add.click(); add.click(); add.click();
+  });
+  assert(await page.isDisabled(".add"));
+  await page.waitForSelector("#pending:not(:empty)");
+  await page.waitForSelector(".add:enabled");
+  assert.equal(await page.locator("#queue li").count(),2);
+  assert.equal(operations.length,2);
+  assert.equal(operations[0],operations[1]);
+  await page.click(".join");
+  await page.click("#skip");
+  await page.waitForSelector("#skip:enabled");
+  await page.waitForSelector("#pending:empty",{state:"attached"});
+  assert(dropped);
+  assert.equal(operations.length,4);
+  assert.equal(operations[2],operations[3]);
+  assert.match(await page.innerText("#status"), /Test clip 2 · Paused/);
+  assert.equal(await page.innerText("time"), "0:00 / 1:00");
+  assert.equal(await page.innerText("#notice"),"");
+  await page.click(".play");
+  await page.waitForFunction(() => document.querySelector("video")!.currentTime > 0.5);
+  await page.click(".play");
+  await page.waitForFunction(() => document.querySelector("video")!.paused);
+  assert.equal(operations.length,6);
+  console.log("500 ms RTT: duplicate clicks, lost acknowledgment and reconnect passed");
+} finally {
+  await browser.close();
+  proc.kill();
+  await proc.exited;
+  await cleanup();
+}

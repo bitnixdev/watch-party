@@ -19,8 +19,17 @@ header { padding: 24px 0; border-bottom: 1px solid var(--line); margin-bottom: 3
 h1, h2 { font-size: 21px; line-height: 1.2; font-weight: 650; letter-spacing: -.03em; margin: 0; }
 h1::before { content: ""; display: inline-block; width: 13px; height: 16px; border-inline: 5px solid var(--accent); margin-right: 10px; transform: skew(-14deg); }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: clamp(24px, 4vw, 56px); }
-.stage { background: #19242c; display: grid; place-items: center; aspect-ratio: 16/9; width: 100%; border-radius: 10px; overflow: hidden; margin-bottom: 20px; }
+.stage { position: relative; background: #19242c; display: grid; place-items: center; aspect-ratio: 16/9; width: 100%; border-radius: 10px; overflow: hidden; margin-bottom: 20px; }
 video { width: 100%; }
+#audio { position: absolute; inset: 0; display: grid; place-items: center; background: #19242c; font-size: 24px; color: var(--accent); }
+#settings:not(:empty) { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 22px; }
+#settings #limit { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 18px; }
+#settings label { grid-area: 1/1; }
+#settings select { grid-area: 2/1; margin: 0; }
+#settings #estimate { grid-area: 1/2; margin: 0; }
+#usage { font-size: 13px; color: var(--muted); margin: 0; }
+#pending:not(:empty) { margin: 12px 0; color: var(--accent); }
+time { white-space: nowrap; }
 #gate { padding: 28px 12px; text-align: center; }
 #prompt { font-size: clamp(24px, 3vw, 34px); margin-bottom: 24px; }
 label, small, #presence, #estimate, time { color: var(--muted); font-size: 14px; }
@@ -43,6 +52,16 @@ li span { margin-right: auto; font-weight: 550; }
 li[aria-current] span, li[aria-current] small { color: var(--accent); }
 li button { background: transparent; font-size: 14px; padding: 8px; }
 body button.add { width: 100%; background: transparent; border: 1px solid #52616b; color: var(--ink); }
+@media (pointer: coarse) {
+  body button, body select, #seek { min-height: 44px; touch-action: manipulation; }
+  body select { font-size: 16px; }
+  li button { min-width: 44px; }
+}
+@media (max-width: 650px) {
+  #settings #limit { display: block; }
+  #settings select { margin: 4px 0 8px; width: 100%; }
+  #estimate { text-wrap: balance; }
+}
 @media (max-width: 900px) {
   main { grid-template-columns: minmax(0, 1fr); }
   header { margin-bottom: 18px; padding: 18px 0; }

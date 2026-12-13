@@ -1,3 +1,4 @@
+import { Delivery } from "./media";
 import { Clock, correction } from "./sync";
 
 type Room = {
@@ -25,7 +26,11 @@ const leave = button("#leave");
 
 let ws: WebSocket;
 let clock = new Clock();
-let viewer: number, duration: number, bytes: number;
+let viewer: number, duration: number;
+let sentBytes = 0;
+let lastMessage = 0;
+const delivery = new Delivery(video, quality, exitPlayback);
+const limit = el("#limit");
 let state: Snapshot | undefined;
 let joined = false;
 let active = false;
@@ -33,43 +38,84 @@ let aligning = true;
 let starting = false;
 let scrub: Room | undefined;
 let queueKey = "";
-const pending = new Map<string, string>();
+type Intent = { op: string; data: string; label: string; lastSent: number };
+const pending = new Map<string, Intent>();
 video.muted = true;
 video.preservesPitch = true;
-try { if (localStorage.getItem("quality") === "240") quality.value = "240"; } catch {}
+let policyRequest = 0;
+
+function requestPolicy() {
+  send({ type:"policy", id:quality.value, request:++policyRequest });
+}
 
 function send(data: object) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
 }
 
-function command(action: string, args = {}, room = state?.room) {
-  if (!room || ws.readyState !== WebSocket.OPEN) return;
+// One outstanding intent per control group. Keep the exact operation and
+// entry/generation stable across slow acknowledgments and reconnects.
+function transmit(intent: Intent) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  intent.lastSent = performance.now();
+  ws.send(intent.data);
+}
+
+function command(action: string, args: { id?:number; before?:number|null; position?:number; barrier?:number } = {}, room = state?.room) {
+  const key = args.id ? "entry:" + args.id : action === "add" ? "add" : "transport";
+  if (!room || pending.has(key) || ws.readyState !== WebSocket.OPEN) return;
   notice.textContent = "";
   const op = crypto.randomUUID();
-  const data = JSON.stringify({ type: "command", op, entry: room.entry, generation: room.generation, action, ...args });
-  pending.set(op, data);
-  ws.send(data);
+  const data = JSON.stringify({ type:"command", op, entry:room.entry, generation:room.generation, action, ...args });
+  const label = action === "seek" ? "seek to " + stamp(args.position!) : action;
+  const intent = { op, data, label, lastSent:0 };
+  pending.set(key, intent);
+  transmit(intent);
+  render();
 }
+
+setInterval(() => {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  const now = performance.now();
+  if (now - lastMessage > 10000) { ws.close(); return; }
+  if (!state) return;
+  for (const intent of pending.values()) if (now - intent.lastSent > 3000) transmit(intent);
+}, 500);
 
 function ping() { send({ type: "ping", sent: performance.now() }); }
 
 function connect() {
   ws = new WebSocket("ws://" + location.host + "/room");
-  ws.onopen = ping;
+  ws.onopen = () => { lastMessage = performance.now(); ping(); };
   ws.onmessage = event => {
+    lastMessage = performance.now();
     const msg = JSON.parse(event.data);
     switch (msg.type) {
       case "hello":
-        ({ viewer, duration, bytes } = msg);
+        ({ viewer, duration } = msg);
+        sentBytes = 0;
+        delivery.init(msg.policies);
+        requestPolicy();
         seek.max = String(duration);
         if (joined) send({ type: "join" });
-        for (const data of pending.values()) ws.send(data);
+        for (const intent of pending.values()) transmit(intent);
+        break;
+      case "policy":
+        if (msg.request !== policyRequest) break;
+        if (delivery.accept(msg.id,msg.url) && joined && state) {
+          aligning = true;
+          delivery.attach(target(state),true);
+        }
+        render();
         break;
       case "pong":
+        sentBytes = msg.bytes;
         clock.observe(msg.sent, msg.now, performance.now());
         break;
       case "ack":
-        pending.delete(msg.op);
+        for (const [key,intent] of pending) {
+          if (intent.op === msg.op) pending.delete(key);
+        }
+        render();
         if (!msg.ok) notice.textContent = "The room changed. Check the queue and try again.";
         break;
       case "state":
@@ -81,7 +127,7 @@ function connect() {
     active = false;
     aligning = true;
     clock = new Clock();
-    video.pause();
+    delivery.reset();
     render();
     setTimeout(connect, 800);
   };
@@ -89,8 +135,10 @@ function connect() {
 
 function receive(next: Snapshot) {
   if (state && next.room.revision < state.room.revision) return;
+  const first = !state;
   const reset = next.room.generation !== state?.room.generation || next.barrier !== state?.barrier;
   state = next;
+  if (first && joined && delivery.available) delivery.attach(target(next),true);
   if (reset) aligning = true;
   const wasActive = active;
   active = next.active.includes(viewer);
@@ -123,7 +171,7 @@ function report() {
   const ready = video.readyState >= 3 && !video.seeking && !aligning;
   send({ type: "report", entry, generation, barrier: state.barrier,
     position: Math.round(video.currentTime * 1000), ahead: ahead(), ready,
-    stalled: !!entry && !video.ended && (video.readyState < 3 || video.seeking || aligning) });
+    stalled: !!entry && delivery.available && !delivery.switching && !video.ended && (video.readyState < 3 || video.seeking || aligning) });
 }
 
 function startVideo() {
@@ -142,9 +190,8 @@ function sync() {
   const position = target(state);
   if (!scrub) seek.value = String(position);
   el("time").textContent = stamp(scrub ? seek.valueAsNumber : position) + " / " + stamp(duration);
-  const remaining = bytes * (1 - position / duration) / 1e6;
-  el("#estimate").textContent = "About " + Math.ceil(bytes * 3.6 / duration) + " MB/hour · " +
-    remaining.toFixed(2) + " MB left in this clip";
+  el("#estimate").textContent = delivery.estimate(position, duration);
+  el("#usage").textContent = joined ? (sentBytes / 1e6).toFixed(2) + " MB served this connection · excludes network overhead" : "";
   if (!joined || !active || !room.entry || now === null) {
     if (!room.entry) video.pause();
     return;
@@ -169,29 +216,42 @@ function sync() {
 function exitPlayback(reason = "") {
   joined = false;
   send({ type: "leave" });
-  video.pause();
-  video.removeAttribute("src");
-  video.load();
+  delivery.stop();
   notice.textContent = reason;
   render();
 }
 
-join.onclick = () => {
-  if (!state?.room.entry) return;
-  try { localStorage.setItem("quality", quality.value); } catch {}
-  notice.textContent = "";
-  joined = aligning = true;
-  video.preload = "auto";
-  video.src = "/fixture.mp4";
-  startVideo();
-  send({ type: "join" });
+quality.onchange = () => {
+  delivery.remember();
+  delivery.reset();
+  aligning = true;
+  requestPolicy();
   render();
 };
+
+join.onclick = () => {
+  if (!state?.room.entry || !delivery.available || joined) return;
+  delivery.remember();
+  notice.textContent = "";
+  joined = aligning = true;
+  render();
+  delivery.attach(target(state),false);
+  if (joined) send({ type:"join" });
+};
+
+function suspend() {
+  if (joined && !document.pictureInPictureElement)
+    exitPlayback("Playback left in the background. Join again to catch up.");
+}
+window.addEventListener("pagehide",suspend);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && matchMedia("(pointer: coarse)").matches) suspend();
+});
 leave.onclick = () => exitPlayback();
 play.onclick = () => command(state?.room.playing ? "pause" : "play");
 skip.onclick = () => command("skip");
 add.onclick = () => command("add");
-resume.onclick = () => command("continue");
+resume.onclick = () => command("continue", { barrier:state?.barrier });
 mute.onclick = () => {
   video.muted = !video.muted;
   mute.textContent = video.muted ? "Unmute" : "Mute";
@@ -214,6 +274,7 @@ function renderQueue(room: Room) {
   el("#heading").textContent = "Queue (" + room.queue.length + ")";
   const items = room.queue.map((id, i, queue) => {
     const li = document.createElement("li");
+    li.dataset.id = String(id);
     const name = document.createElement("span");
     name.textContent = "Test clip " + id;
     const hint = document.createElement("small");
@@ -226,6 +287,7 @@ function renderQueue(room: Room) {
       b.textContent = label;
       b.setAttribute("aria-label", label + " test clip " + id);
       b.disabled = disabled;
+      b.dataset.unavailable = String(disabled);
       b.onclick = click;
       li.append(b);
     }
@@ -243,15 +305,27 @@ function render() {
   el("#gate").hidden = joined && !empty;
   video.hidden = !joined || empty;
   el("#prompt").textContent = room && empty ? "Add a clip to get started" : "Ready to watch?";
-  join.disabled = empty;
-  join.hidden = quality.hidden = el("label").hidden = el("#estimate").hidden = !!room && empty;
-  play.disabled = skip.disabled = seek.disabled = empty || !active || !joined;
+  if (joined && limit.parentElement !== el("#settings")) el("#settings").append(limit);
+  if (!joined && limit.parentElement !== el("#gate")) join.before(limit);
+  el("#audio").hidden = !joined || empty || quality.value !== "audio";
+  quality.disabled = !state;
+  join.disabled = empty || !delivery.available || active;
+  join.hidden = limit.hidden = !!room && empty;
+  el("#pending").textContent = pending.size
+    ? (state ? "Confirming " : "Reconnecting to confirm ") + [...pending.values()].map(x=>x.label).join(", ") + "…"
+    : "";
+  play.disabled = skip.disabled = seek.disabled = empty || !active || !joined || pending.has("transport");
+  resume.disabled = pending.has("transport");
   play.textContent = room?.playing ? "Pause" : room?.position === duration ? "Replay" : "Play";
   mute.hidden = leave.hidden = !joined;
-  add.disabled = !state;
+  add.disabled = !state || pending.has("add");
   resume.hidden = !active || !state?.room.playing || state.anchor !== null || state.waiting.includes(viewer);
   el("#presence").textContent = state ? (joined ? "Viewer " + viewer + " · " : "") + state.active.length + " watching" : "Connecting…";
   const status = el("#status");
+  if (room) renderQueue(room);
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#queue button")) {
+    b.disabled = !room || b.dataset.unavailable === "true" || pending.has("entry:" + b.closest("li")!.dataset.id);
+  }
   if (!state || !room) {
     status.textContent = "Connecting…";
     return;
@@ -259,7 +333,6 @@ function render() {
   const waiting = state.waiting.map(id => id === viewer ? "you" : "viewer " + id).join(", ");
   const mode = !room.playing ? "Paused" : state.anchor === null ? "Waiting for " + waiting : "Playing";
   status.textContent = empty ? "Queue empty" : "Test clip " + room.entry + " · " + mode;
-  renderQueue(room);
 }
 
 for (const event of ["waiting","canplay","seeked","playing","pause","ended","loadedmetadata"]) {
