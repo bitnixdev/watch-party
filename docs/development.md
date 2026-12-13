@@ -8,7 +8,7 @@ bun install --frozen-lockfile
 cargo run -- demo
 ```
 
-The nix-chips shell includes Blaze on ARM64 macOS and Linux. Prefer `blaze check`, `blaze build`, `blaze run` and `blaze test` for incremental Rust work; use Cargo on x86-64 Linux or when Blaze cannot run a build script. The browser tests below use the Cargo debug binary.
+The nix-chips shell provides the stable Rust toolchain. Use Cargo for development; the browser tests below use its debug binary.
 
 The build script uses Bun, FFmpeg and the font supplied by the shell to embed the client and generate a 60-second test clip with a visible timecode. The demo needs no external media or separate web server.
 

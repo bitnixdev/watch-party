@@ -3,10 +3,6 @@
   devShell.environment = ["export WATCH_FONT=${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf"];
   programs.rust = {
     enable = true;
-    enableBlaze = builtins.elem pkgs.stdenv.hostPlatform.system [
-      "aarch64-darwin"
-      "aarch64-linux"
-    ];
     toolchain = pkgs.rust-bin.stable.latest.default.override {
       extensions = ["rust-src" "rust-analyzer"];
     };
