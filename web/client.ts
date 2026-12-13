@@ -1,9 +1,10 @@
 import { Delivery, type Policy } from "./media";
+import "./uploads";
 import { drawing } from "./drawing";
 import { Clock, correction, shouldCatchUp } from "./sync";
 
 type Room = {
-  current: { title:string; stage:string; error?:string; playable:boolean; partial:boolean; preview:boolean } | null;
+  current: { title:string; stage:string; error?:string; playable:boolean; partial:boolean; audioOnly:boolean; preview:boolean } | null;
   entry: number | null; generation: number; revision: number;
   position: number; playing: boolean;
 };
@@ -301,7 +302,7 @@ function receive(next: Snapshot) {
   state = next;
   duration = next.duration;
   seek.max = String(duration);
-  if (refresh) delivery.init(next.policies, duration);
+  if (refresh) delivery.init(next.policies, duration, !!current(next)?.audioOnly);
   const eligible = next.policies.find(p=>p.id===quality.value);
   // Keep the existing stream during preparation unless the selected ceiling
   // just gained a rendition or the current playlist is no longer eligible.
@@ -801,7 +802,7 @@ function render() {
     ended ? "Video ended. Press Play to replay." : current()?.title ?? "Test clip " + room.entry;
   if (preparing) el("#prompt").textContent = unavailable ? "No stream available at this data limit" : current()?.error || current()?.stage || "Preparing…";
   el("#audio").hidden = video.hidden || quality.value !== "audio";
-  quality.disabled = !state;
+  quality.disabled = !state || !!current()?.audioOnly;
   const transport = pending.get("transport");
   const toggle = transport?.playback;
   const playing = playbackEnabled && joined && (toggle && toggle.entry === room?.entry ? toggle.desired : !!room?.playing);

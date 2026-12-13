@@ -93,6 +93,9 @@ fn details(asset: &crate::ingest::Asset) -> String {
         if !ready {
             parts.push("Playable".into());
         }
+        if asset.audio_only() {
+            parts.push("Audio only".into());
+        }
         if asset.on_demand() {
             parts.push("On demand".into());
         }
@@ -150,7 +153,11 @@ pub fn queue(room: &Room) -> String {
                     (
                         if action == "play_entry" {
                             let url = match entry {
-                                Some(a) => a.digest.as_ref().map(|_| format!("/thumbnail/{id}")),
+                                Some(a) => a
+                                    .digest
+                                    .as_ref()
+                                    .filter(|_| !a.audio_only())
+                                    .map(|_| format!("/thumbnail/{id}")),
                                 None => Some("/fixture.jpg".into()),
                             };
                             url.map(|url| {
@@ -632,6 +639,12 @@ struct Sources {
 
 #[derive(Element)]
 struct Browse {
+    #[el(
+        button,
+        id = "upload",
+        title = "Choose files or drop audio or video anywhere"
+    )]
+    upload: &'static str,
     #[el(button, id = "library", bluth::attr::custom("aria-haspopup", "dialog"))]
     library: &'static str,
     #[el(button, id = "recent", bluth::attr::custom("aria-haspopup", "dialog"))]
@@ -847,6 +860,7 @@ pub async fn page() -> impl IntoResponse {
             submit: "Add to playlist",
         },
         browse: Browse {
+            upload: "Upload",
             library: "Library",
             recent: "Recently removed",
         },

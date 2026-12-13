@@ -1,5 +1,6 @@
 mod prefix;
 mod thumbnail;
+pub mod upload;
 pub use thumbnail::thumbnail;
 pub mod windows;
 
@@ -18,7 +19,7 @@ use tempfile::TempDir;
 use wait_timeout::ChildExt;
 
 const ROOT: &str = ".watch-party";
-const FORMATS: &str = "mov,matroska,webm,avi";
+const FORMATS: &str = "mov,matroska,webm,avi,mp3,wav,flac,ogg,aac,aiff";
 fn original(digest: &str) -> PathBuf {
     Path::new(ROOT).join("sources").join(digest)
 }
@@ -222,6 +223,7 @@ pub fn run(
                     return "Not enough space for a source copy. Free space and retry.";
                 }
                 match &asset.source {
+                    Source::Upload => "Original missing. Upload this file again.",
                     Source::Local{..}=>"Cannot read this video. Check the library file and format, then add it again.",
                     Source::Youtube{..} | Source::Remote{..}=>"Download failed. Check that the video is public, plays without signing in and has a supported format.",
                 }
@@ -284,6 +286,14 @@ fn acquire(
 ) -> Result<()> {
     let staged = tmp.path().join("source");
     match &asset.source {
+        Source::Upload => {
+            reconcile(asset);
+            return if asset.missing_original {
+                Err("missing upload".into())
+            } else {
+                Ok(())
+            };
+        }
         Source::Local { id, version } => {
             let path = library.files.get(id).ok_or("missing")?;
             if source::version(path).as_ref() != Some(version) {
@@ -387,7 +397,7 @@ fn probe(asset: &mut Asset, staged: &Path, timeout: u64) -> Result<serde_json::V
                 "-format_whitelist",
                 FORMATS,
                 "-show_entries",
-                "stream=codec_type,width,height,duration,avg_frame_rate:stream_side_data=rotation:format=duration",
+                "stream=codec_type,width,height,duration,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:format=duration",
                 "-of",
                 "json",
             ])
@@ -396,29 +406,32 @@ fn probe(asset: &mut Asset, staged: &Path, timeout: u64) -> Result<serde_json::V
     )?;
     let probe: serde_json::Value = serde_json::from_slice(&output)?;
     let streams = probe["streams"].as_array().ok_or("missing streams")?;
+    let audio = streams.iter().find(|s| s["codec_type"] == "audio");
+    asset.audio = audio.is_some();
     let video = streams
         .iter()
-        .find(|s| s["codec_type"] == "video")
-        .ok_or("no video")?;
-    asset.fps = video["avg_frame_rate"]
-        .as_str()
-        .and_then(|s| s.split_once('/'))
-        .and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?))
-        .filter(|fps| fps.is_finite() && *fps > 0.)
-        .unwrap_or(0.);
-    let dimension = |key: &str| {
-        video[key]
-            .as_u64()
-            .filter(|v| (2..=8192).contains(v))
-            .map(|v| v as u32)
-            .ok_or("bad dimensions")
-    };
-    asset.width = dimension("width")?;
-    asset.height = dimension("height")?;
-    if video["side_data_list"][0]["rotation"].as_i64().unwrap_or(0) % 180 != 0 {
-        std::mem::swap(&mut asset.width, &mut asset.height);
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1);
+    if let Some(video) = video {
+        asset.fps = video["avg_frame_rate"]
+            .as_str()
+            .and_then(|s| s.split_once('/'))
+            .and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?))
+            .filter(|fps| fps.is_finite() && *fps > 0.)
+            .unwrap_or(0.);
+        let dimension = |key: &str| {
+            video[key]
+                .as_u64()
+                .filter(|v| (2..=8192).contains(v))
+                .map(|v| v as u32)
+                .ok_or("bad dimensions")
+        };
+        asset.width = dimension("width")?;
+        asset.height = dimension("height")?;
+        if video["side_data_list"][0]["rotation"].as_i64().unwrap_or(0) % 180 != 0 {
+            std::mem::swap(&mut asset.width, &mut asset.height);
+        }
     }
-    let duration = video["duration"]
+    let duration = video.or(audio).ok_or("no media")?["duration"]
         .as_str()
         .or_else(|| probe["format"]["duration"].as_str())
         .ok_or("no duration")?
@@ -427,7 +440,6 @@ fn probe(asset: &mut Asset, staged: &Path, timeout: u64) -> Result<serde_json::V
         return Err("invalid duration".into());
     }
     asset.duration = (duration * 1000.).round() as u64;
-    asset.audio = streams.iter().any(|s| s["codec_type"] == "audio");
     Ok(probe)
 }
 
@@ -528,7 +540,7 @@ fn output(
         };
         cmd.args([
             "-map",
-            "0:v:0",
+            "0:V:0",
             "-vf",
             &filter,
             "-fps_mode",
@@ -783,7 +795,7 @@ fn sprites(asset: &Asset, dir: &Path, sheet: Option<u64>) -> Result<()> {
     if sheet.is_some() {
         cmd.args(["-frames:v", "1"]);
     }
-    cmd.args(["-map","0:v:0","-vf","fps=1/5:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=4x4","-q:v","5","-start_number","0"]).arg(sandbox::output(dir).join("%d.jpg"));
+    cmd.args(["-map","0:V:0","-vf","fps=1/5:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=4x4","-q:v","5","-start_number","0"]).arg(sandbox::output(dir).join("%d.jpg"));
     run_tool(&mut cmd, if sheet.is_some() { 60 } else { 3600 })?;
     sandbox::validate(dir)
 }

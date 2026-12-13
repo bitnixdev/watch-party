@@ -235,7 +235,25 @@ body button.add { width: 100%; color: var(--ink); background: transparent; borde
   border: 1px solid #5a6972; border-radius: 6px; background: #101519; color: var(--ink);
 }
 #url::placeholder, #filter::placeholder { color: var(--muted); }
-.browse { display: flex; gap: 8px; margin: 12px 0; }
+#drop-media, #uploads {
+  color: var(--ink); background: #151e24; border: 1px solid #40505b;
+  padding: 14px 18px; border-radius: 10px;
+}
+#drop-media {
+  pointer-events: none; inset: 12px; width: auto; height: auto;
+  background: #080d10e6; border: 2px dashed var(--accent);
+  font-size: 20px; text-align: center;
+}
+#drop-media:popover-open { display: grid; place-items: center; }
+#uploads {
+  inset: max(12px, env(safe-area-inset-top)) 0 auto; margin: auto;
+  width: min(400px, 100% - 24px); overflow-wrap: anywhere;
+}
+#uploads [role=status] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#uploads progress:not([hidden]) { display: block; width: 100%; margin-top: 6px; height: 8px; }
+#uploads small { max-height: 25dvh; overflow: auto; color: #ffbcb8; }
+#uploads small div { margin-bottom: 8px; }
+.browse { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .browse button { flex: 1 0 auto; font-size: 14px; padding-inline: 9px; }
 #picker { width: min(540px, 100% - 24px); }
 #picker, #identity {

@@ -108,6 +108,8 @@ try {
   }
   await enter(a,first);
   await enter(b,a.url());
+  assert.equal((await anon.post(origin+"/upload",{headers:{Origin:origin}})).status(),401);
+  assert.equal((await a.request.post(origin+"/upload",{headers:{Origin:"https://wrong.test"}})).status(),403);
   assert.equal((await a.request.post(origin+"/metadata",{data:"https://youtu.be/abcdefgh-_0",headers:{Origin:origin}})).status(),400);
   assert.equal((await anon.post(origin+"/metadata",{data:"https://youtu.be/abcdefgh-_0",headers:{Origin:origin}})).status(),401);
   const wsHeaders={Origin:"https://wrong.test",Connection:"Upgrade",Upgrade:"websocket",

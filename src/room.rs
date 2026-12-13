@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::ingest::Asset;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -42,17 +43,38 @@ impl Default for Playback {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Add,
-    Enqueue { source: String },
-    Restore { id: Id },
-    Retry { id: Id },
-    Remove { id: Id },
-    Move { id: Id, before: Option<Id> },
+    #[serde(skip)]
+    Upload(Box<Asset>),
+    Enqueue {
+        source: String,
+    },
+    Restore {
+        id: Id,
+    },
+    Retry {
+        id: Id,
+    },
+    Remove {
+        id: Id,
+    },
+    Move {
+        id: Id,
+        before: Option<Id>,
+    },
     Play,
-    SelectEntry { id: Id },
-    PlayEntry { id: Id },
-    Step { forward: bool },
+    SelectEntry {
+        id: Id,
+    },
+    PlayEntry {
+        id: Id,
+    },
+    Step {
+        forward: bool,
+    },
     Pause,
-    Seek { position: u64 },
+    Seek {
+        position: u64,
+    },
     Skip,
 }
 
@@ -83,7 +105,7 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn current(&self) -> Option<&crate::ingest::Asset> {
+    pub fn current(&self) -> Option<&Asset> {
         let key = self.state.sources.get(&self.state.entry?)?;
         self.catalog.assets.get(key)
     }
@@ -191,6 +213,11 @@ impl Room {
         use Action::*;
         match cmd.action {
             Add => self.append(None),
+            Upload(asset) => {
+                let key = format!("upload:{}", asset.digest.as_deref()?);
+                self.catalog.register(&key, *asset);
+                self.append(Some(key));
+            }
             Enqueue { source } => {
                 let key = self.catalog.enqueue(&source)?;
                 self.append(Some(key));

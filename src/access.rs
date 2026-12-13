@@ -31,7 +31,7 @@ pub struct Access {
     slots: Arc<Semaphore>,
 }
 
-fn token() -> Result<String> {
+pub(crate) fn token() -> Result<String> {
     let mut random = [0u8; 32];
     getrandom::fill(&mut random).map_err(|_| "OS entropy unavailable")?;
     Ok(hex::encode(random))

@@ -129,7 +129,7 @@ fn snapshot(store: &Store, sessions: &media::Sessions) -> String {
     let s = &r.state;
     let policies = sessions.publish(s.entry, r.current());
     let current = r.current().map(|a| {
-        json!({"title":a.title,"fps":a.fps,"stage":a.stage(),"preview":a.preview || (a.on_demand() && !a.partial()),
+        json!({"title":a.title,"fps":a.fps,"stage":a.stage(),"audioOnly":a.audio_only(),"preview":a.preview || (a.on_demand() && !a.partial() && !a.audio_only()),
         "error":a.error,"playable":a.playable(),"partial":a.partial()})
     });
     json!({"type":"state","room":{"generation":s.generation,"entry":s.entry,"position":s.position,
@@ -606,6 +606,7 @@ async fn main() -> Result<()> {
             "/metadata",
             post(metadata).layer(axum::extract::DefaultBodyLimit::max(2048)),
         )
+        .route("/upload", post(ingest::upload::receive))
         .route("/room", get(upgrade))
         .route("/thumbnail/{id}", get(thumbnail))
         .route(

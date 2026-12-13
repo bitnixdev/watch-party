@@ -9,6 +9,7 @@ use std::{
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Source {
+    Upload,
     Local { id: String, version: String },
     Youtube { id: String },
     Remote { url: String },

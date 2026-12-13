@@ -115,7 +115,7 @@ fn jpeg(mut cmd: Command) -> Result<Vec<u8>> {
     let image = run_tool(
         cmd.args([
             "-map",
-            "0:v:0",
+            "0:V:0",
             "-frames:v",
             "1",
             "-vf",

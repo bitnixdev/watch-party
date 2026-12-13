@@ -88,7 +88,7 @@ impl Startup {
         }
         cmd.args([
             "-map",
-            "0:v:0",
+            "0:V:0",
             "-map",
             if split { "1:a:0" } else { "0:a:0" },
             "-t",

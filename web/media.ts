@@ -8,6 +8,8 @@ export class Delivery {
   private previewAbort?: AbortController;
   private version = 0;
 
+  private preferred: string;
+  private updateQuality: () => void;
   private choices = Array.from(document.querySelectorAll<HTMLButtonElement>("#qualities button"));
 
   constructor(readonly video: HTMLVideoElement, readonly select: HTMLButtonElement,
@@ -16,7 +18,8 @@ export class Delivery {
     try { saved = localStorage.getItem("quality") || saved; } catch {}
     const { connection } = navigator as Navigator & {connection?: {saveData?: boolean}};
     select.value = this.choices.some(b => b.value === saved) ? saved : connection?.saveData ? "240" : "auto";
-    const updateQuality = () => {
+    this.preferred = select.value;
+    const updateQuality = this.updateQuality = () => {
       for (const choice of this.choices) {
         const selected = choice.value === select.value;
         choice.ariaPressed = String(selected);
@@ -48,13 +51,15 @@ export class Delivery {
       menu.hidePopover();
       select.focus();
       if (select.value === choice.value) return;
-      select.value = choice.value;
+      this.preferred = select.value = choice.value;
       updateQuality();
       select.dispatchEvent(new Event("change"));
     };
   }
 
-  init(policies: Policy[], duration: number) {
+  init(policies: Policy[], duration: number, audioOnly: boolean) {
+    this.select.value = audioOnly ? "audio" : this.preferred;
+    this.updateQuality();
     for (const choice of this.choices) {
       const bytes = policies.find(p => p.id === choice.value)?.bytes;
       choice.querySelector("small")!.textContent = bytes && duration

@@ -1,5 +1,5 @@
 mod prepare;
-pub use prepare::windows;
+pub use prepare::{upload, windows};
 mod sandbox;
 pub use sandbox::init as configure_workers;
 mod source;
@@ -89,14 +89,21 @@ impl Asset {
         self.duration > windows::WINDOW_MS * 2 && self.digest.is_some() && !self.missing_original
     }
 
+    pub fn audio_only(&self) -> bool {
+        self.audio && self.height == 0
+    }
+
     pub fn playable(&self) -> bool {
         self.on_demand()
             || self.tracks.iter().any(|t| t.name == "audio")
-                && self.tracks.iter().any(|t| t.height > 0)
+                && (self.audio_only() || self.tracks.iter().any(|t| t.height > 0))
     }
     // Preserve aspect ratio. A source smaller than 144p gets a native-size baseline.
     fn plan(&self) -> Vec<(String, u32, u32, u32)> {
         let mut plan = vec![("audio".into(), 0, 0, 48)];
+        if self.audio_only() {
+            return plan;
+        }
         for (max_w, max_h, rate) in VIDEO {
             let scale = (max_w as f64 / self.width as f64)
                 .min(max_h as f64 / self.height as f64)
@@ -128,7 +135,7 @@ impl Asset {
         if let Some((name, w, h, rate)) = missing {
             return Some(Job::Encode { name, w, h, rate });
         }
-        (!self.preview).then_some(Job::Preview)
+        (!self.audio_only() && !self.preview).then_some(Job::Preview)
     }
 
     pub fn folder(&self, name: &str) -> PathBuf {
@@ -155,6 +162,7 @@ impl Asset {
             Some(Job::Acquire) => match self.source {
                 Source::Youtube { .. } | Source::Remote { .. } => "Downloading video",
                 Source::Local { .. } => "Reading video",
+                Source::Upload => "Checking upload",
             }
             .into(),
             Some(Job::Check) => "Checking cache".into(),
@@ -174,7 +182,7 @@ impl Asset {
         (self.duration > 0 && !self.partial()).then(|| {
             (
                 self.tracks.len() + usize::from(self.preview),
-                self.plan().len() + 1,
+                self.plan().len() + usize::from(!self.audio_only()),
             )
         })
     }
@@ -234,13 +242,22 @@ impl Catalog {
 
     pub fn enqueue(&mut self, value: &str) -> Option<String> {
         let (key, asset) = self.library.resolve(value)?;
-        if !self.assets.contains_key(&key) {
-            self.assets.insert(key.clone(), asset);
-            self.dirty.insert(key.clone());
-        } else if self.assets[&key].digest.is_some() {
-            self.checks.insert(key.clone());
-        }
+        self.register(&key, asset);
         Some(key)
+    }
+
+    pub fn register(&mut self, key: &str, asset: Asset) {
+        // A fresh upload can repair a previously failed or missing original.
+        if self
+            .assets
+            .get(key)
+            .is_none_or(|old| asset.digest.is_some() && old.error.is_some())
+        {
+            self.assets.insert(key.into(), asset);
+            self.dirty.insert(key.into());
+        } else if self.assets[key].digest.is_some() {
+            self.checks.insert(key.into());
+        }
     }
 
     pub fn retry(&mut self, key: &str) -> Option<()> {

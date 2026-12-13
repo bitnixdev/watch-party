@@ -125,6 +125,9 @@ fn policies(available: &[Track], duration: u64) -> Vec<Policy> {
             tracks: tracks.clone(),
         });
     }
+    if tracks.len() == 1 {
+        return choices;
+    }
     choices.push(Policy {
         id: "auto".into(),
         bytes: ceiling,
