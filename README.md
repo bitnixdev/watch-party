@@ -36,7 +36,7 @@ The library is read-only. Watch Party stores a private copy of each queued sourc
 
 ## Share a private room
 
-Use a fresh state directory and the private service, not the demo. The [deployment guide](docs/operations.md) covers the NixOS module, HTTPS proxy, worker isolation, invitations and session revocation. YouTube acquisition is disabled by default and requires a filtering proxy and restricted network access.
+Use a fresh state directory and the private service, not the demo. The [deployment guide](docs/operations.md) covers the NixOS module, HTTPS proxy, worker isolation, invitations and session revocation. The loopback demo accepts YouTube links via yt-dlp by default. In private rooms, YouTube acquisition requires a filtering proxy and restricted network access.
 
 Before deploying, verify sandboxing and network restrictions on your host. Live provider access and playback on physical mobile devices have not been verified.
 

@@ -95,7 +95,7 @@ fn snapshot(store: &Store, sessions: &media::Sessions) -> String {
         .collect::<Vec<_>>();
     json!({"type":"state","room":{"queue":s.queue,"generation":s.generation,"entry":s.entry,"position":s.position,
         "revision":s.revision,"playing":s.playing,"entries":entries,"recent":recent},
-        "library":library,"youtube":lib.proxy.is_some(),"duration":r.duration(),"policies":policies,
+        "library":library,"youtube":lib.youtube_enabled(),"duration":r.duration(),"policies":policies,
         "anchor":r.anchor,"barrier":r.barrier,
            "active":r.active(),"waiting":if r.anchor.is_none() { r.waiting() } else { vec![] }})
     .to_string()
@@ -279,6 +279,7 @@ async fn main() -> Result<()> {
             std::env::var("WATCH_YOUTUBE_PROXY")
                 .ok()
                 .or_else(|| settings.proxy_url()),
+            demo,
         )?
     };
     fs::DirBuilder::new()
@@ -342,7 +343,10 @@ async fn main() -> Result<()> {
         let origin = format!("http://{}", listener.local_addr()?);
         (origin, Listener::Local(listener))
     };
-    ingest::configure_workers(!demo, !library.files.is_empty() || library.proxy.is_some())?;
+    ingest::configure_workers(
+        !demo,
+        !library.files.is_empty() || library.youtube_enabled(),
+    )?;
     ingest::init(settings.reserve_mb)?;
     let mut store = Store::open(rusqlite::Connection::open(".watch-party/room.sqlite")?)?;
     store.room.catalog.library = library;

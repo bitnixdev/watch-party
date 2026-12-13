@@ -17,10 +17,15 @@ pub enum Source {
 pub struct Library {
     pub files: BTreeMap<String, PathBuf>,
     pub proxy: Option<String>,
+    pub direct_youtube: bool,
 }
 
 impl Library {
-    pub fn open(root: Option<PathBuf>, proxy: Option<String>) -> crate::store::Result<Self> {
+    pub fn open(
+        root: Option<PathBuf>,
+        proxy: Option<String>,
+        direct_youtube: bool,
+    ) -> crate::store::Result<Self> {
         let mut files = BTreeMap::new();
         if let Some(root) = root {
             let root = root.canonicalize()?;
@@ -65,7 +70,15 @@ impl Library {
                 return Err("WATCH_YOUTUBE_PROXY must be a filtering HTTP proxy origin".into());
             }
         }
-        Ok(Self { files, proxy })
+        Ok(Self {
+            files,
+            proxy,
+            direct_youtube,
+        })
+    }
+
+    pub fn youtube_enabled(&self) -> bool {
+        self.direct_youtube || self.proxy.is_some()
     }
 
     pub fn resolve(&self, value: &str) -> Option<(String, Asset)> {
@@ -84,7 +97,7 @@ impl Library {
                 ),
             ))
         } else {
-            self.proxy.as_ref()?;
+            self.youtube_enabled().then_some(())?;
             let id = youtube_id(value)?;
             Some((
                 format!("youtube:{id}"),

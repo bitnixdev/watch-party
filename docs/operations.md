@@ -44,9 +44,47 @@ Private ingestion requires the Linux Nix package and working unprivileged user n
 
 By default the service has a private network namespace. Setting `settings.youtubeProxy = { address = "…"; port = 3128; };` enables downloader networking and permits the specified dedicated IPv4 address at the service cgroup boundary. The downloader and its merge subprocesses inherit this policy. **Before enabling**, verify cgroup BPF enforcement on the actual host, restrict egress independently to the proxy port and verify the [filtering policy below](#youtube-optional). IP filtering alone does not constrain ports or validate destinations behind a proxy. Do not enable this on an unverified host.
 
+## Tailnet-only HTTPS with Tailscale Serve
+
+Watch Party has one persistent room per state directory. Connecting does not create a new room or grant access. On a NixOS machine already joined to your tailnet, use its full MagicDNS name as the origin. In place of the public TLS virtual host above, configure a loopback-only bridge:
+
+```nix
+{
+  services.watch-party = {
+    enable = true;
+    hostName = "room.example-tailnet.ts.net"; # replace with your node's name
+  };
+  users.users.nginx.extraGroups = [ "watch-party" ];
+  services.nginx.enable = true;
+  services.nginx.virtualHosts."room.example-tailnet.ts.net" = {
+    listen = [{ addr = "127.0.0.1"; port = 8090; }];
+    locations."/" = {
+      proxyPass = "http://unix:/run/watch-party/http.sock";
+      proxyWebsockets = true;
+      recommendedProxySettings = false;
+      extraConfig = ''
+        proxy_set_header Host $host;
+        proxy_cache off;
+        access_log off;
+      '';
+    };
+  };
+}
+```
+
+With tailnet HTTPS enabled and this node's HTTPS root available, run:
+
+```sh
+sudo tailscale serve --bg http://127.0.0.1:8090
+sudo tailscale serve status
+sudo -u watch-party -D /var/lib/watch-party env WATCH_ORIGIN=https://room.example-tailnet.ts.net watch-party invite
+```
+
+Open the printed invitation on a device allowed by your tailnet policy. Use **Serve**, not Funnel. [Serve's `--bg` configuration](https://tailscale.com/kb/1242/tailscale-serve) survives restarts; the room data lives separately under `/var/lib/watch-party`. Generate a new invitation when one expires; this does not replace the room.
+
 ## YouTube (optional)
 
-Only use permitted videos. This adapter is **disabled by default**. Set `WATCH_YOUTUBE_PROXY` to an operator-controlled filtering HTTP proxy origin only in an environment that restricts worker egress. The proxy must check DNS and redirect destinations, deny internal and metadata addresses, and restrict access to necessary public provider hosts. The application does not provision or verify those network controls. Do not use an unrestricted proxy or expose the service.
+Only use permitted videos. The loopback demo enables yt-dlp by default and downloads directly unless a proxy is configured. In private mode this adapter is **disabled without a filtering proxy**, including behind Tailscale Serve. Set `WATCH_YOUTUBE_PROXY` to an operator-controlled filtering HTTP proxy origin only in an environment that restricts worker egress. The proxy must check DNS and redirect destinations, deny internal and metadata addresses, and restrict access to necessary public provider hosts. The application does not provision or verify those network controls. Do not use an unrestricted proxy or expose the service.
 
 Select **YouTube video** and enter a single HTTPS watch, short, embed or youtu.be link. Only the validated video ID is used to build a canonical URL. yt-dlp runs without user configuration, plugins or playlist expansion. It requests direct HTTPS video up to 1080p and audio, with a combined-stream fallback. Manifest-only sources and videos requiring credentials may fail. The automated adapter test substitutes a local executable and never requests a live video.
 

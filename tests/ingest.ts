@@ -35,7 +35,7 @@ try {
   proc=await launch();
   await page.goto(url);
   await page.waitForSelector("#sources:not([hidden])");
-  assert.equal(await page.locator("#source option").count(),2);
+  assert.equal(await page.locator("#source option").count(),3);
   await add("Motion");
   await add("Motion");
   await page.waitForFunction(()=>document.querySelectorAll("li.asset").length===2);

@@ -163,7 +163,10 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
             }
         }
         Source::Youtube { id } => {
-            let proxy = library.proxy.as_deref().ok_or("disabled")?;
+            if !library.youtube_enabled() {
+                return Err("YouTube disabled".into());
+            }
+            let proxy = library.proxy.as_deref().unwrap_or("");
             // Only a normalized ID reaches the downloader. Require direct HTTPS
             // tracks so no manifest can hand network fetching to a media decoder.
             let out=run_tool(sandbox::command("yt-dlp",None,Some(tmp.path()))?
