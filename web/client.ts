@@ -265,6 +265,10 @@ function receive(next: Snapshot) {
     if (!joined || !active || by == null || by === viewer) showPlayback();
     else showPlayback(next.names[by] || "Someone", next.room.playing);
   }
+  const endChanged = state && finished(state) !== finished(next);
+  // Playlist Restart must also escape an unresolved seek on the same clip.
+  const stalledRestart = state && next.room.generation !== state.room.generation &&
+    next.room.playing && next.room.position === 0 && (video.seeking || waiting);
   renderQueue(next);
   state = next;
   duration = next.duration;
@@ -279,6 +283,9 @@ function receive(next: Snapshot) {
     preview.hidden = true;
     delivery.reset();
     requestPolicy();
+  } else if (joined && (endChanged || stalledRestart)) {
+    if (finished(next) || stalledRestart) delivery.stop();
+    if (!finished(next)) startWatching();
   }
   if (reset) {
     aligning = true;
@@ -291,6 +298,10 @@ function receive(next: Snapshot) {
   }
   render();
   sync();
+}
+
+function finished(s: Snapshot) {
+  return !s.room.playing && s.duration > 0 && s.room.position === s.duration && !current(s)?.partial;
 }
 
 function target(s: Snapshot) {
@@ -410,6 +421,8 @@ function sync() {
     if (!room.entry) video.pause();
     return;
   }
+  // Duration is beyond the last decodable frame.
+  if (finished(state)) return;
   // Apply a local toggle in the click gesture, including on Safari. Don't
   // undo it with the previous snapshot while the command is in flight.
   const intent = pending.get("transport")?.playback;
@@ -495,7 +508,7 @@ function startWatching() {
     notice.textContent = "";
     joinRoom();
   }
-  void delivery.attach(target(state));
+  if (!finished(state)) void delivery.attach(target(state));
 }
 
 function suspend() {
@@ -743,13 +756,14 @@ function render() {
   const empty = !room?.entry;
   const unavailable = !!quality.value && playable() && !state?.policies.some(p=>p.id===quality.value);
   const preparing = !empty && (!playable() || unavailable);
-  el("#prompt").hidden = joined && !empty && !preparing;
-  video.hidden = !joined || empty || preparing;
+  const ended = joined && !!state && finished(state);
+  video.hidden = !joined || empty || preparing || ended;
+  el("#prompt").hidden = !video.hidden;
   if (video.hidden || !active || !delivery.available) clearWaiting();
   el("#prompt").textContent = !room ? "Connecting…" : empty ? "Open the playlist to add a video" :
-    current()?.title ?? "Test clip " + room.entry;
+    ended ? "Video ended. Press Play to replay." : current()?.title ?? "Test clip " + room.entry;
   if (preparing) el("#prompt").textContent = unavailable ? "No stream available at this data limit" : current()?.error || current()?.stage || "Preparing…";
-  el("#audio").hidden = !joined || empty || preparing || quality.value !== "audio";
+  el("#audio").hidden = video.hidden || quality.value !== "audio";
   quality.disabled = !state;
   play.hidden = !joined && !stopped;
   const transport = pending.get("transport");

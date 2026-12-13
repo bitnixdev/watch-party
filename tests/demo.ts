@@ -122,6 +122,45 @@ try {
   assert(await a.isVisible("#status"));
   await seek(a,59000);
   await Promise.all(pages.map(p => at(p,2,true)));
+  // A decoder may never settle at the exact end of the last HLS segment.
+  await seek(a,59000);
+  await a.waitForSelector("#prompt:visible");
+  assert.match(await a.innerText("#prompt"), /Press Play to replay/);
+  for (const page of pages) {
+    await page.waitForSelector("video:not([src])", {state:"attached"});
+    assert(await page.isHidden("#loading"));
+  }
+  await a.click(".play");
+  await Promise.all(pages.map(p => at(p,2,true)));
+  await Promise.all(pages.map(async page => {
+    const first = await position(page);
+    await frame(page);
+    await frame(page);
+    assert(await position(page) > first);
+    assert(await position(page) < 3);
+    assert(await page.isHidden("#loading"));
+  }));
+  // A playlist restart must replace a stuck decoder even with a moving clock.
+  const oldSource = await a.evaluate(() => {
+    const video = document.querySelector("video")!;
+    Object.defineProperty(video, "seeking", {configurable:true,value:true});
+    video.addEventListener("emptied", () => Reflect.deleteProperty(video, "seeking"), {once:true});
+    return video.src;
+  });
+  await a.waitForSelector("#loading:visible");
+  await a.click("#toggle-queue");
+  await a.click('#queue [title="Restart"]');
+  await a.waitForFunction(src => document.querySelector("video")!.src !== src, oldSource);
+  await at(a,2,true);
+  await frame(a);
+  assert(await a.isHidden("#loading"));
+  await seek(a,60000);
+  await a.waitForSelector("#prompt:visible");
+  await seek(a,12000);
+  await at(a,2,false);
+  assert(Math.abs(await position(a) - 12) < 0.2);
+  await a.click(".play");
+  await at(a,2,true);
   await b.click("#more");
   await b.click("#leave");
   await a.waitForFunction(() => document.querySelector("#presence")!.textContent!.includes("1 watching"));
