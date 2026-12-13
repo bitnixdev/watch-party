@@ -306,6 +306,9 @@ impl Room {
             if self.anchor.is_some() {
                 self.hold(position);
             }
+        } else if position >= self.duration() && self.current().is_some_and(|a| a.partial()) {
+            // Exhausting a downloaded prefix isn't the end of the queue entry.
+            self.hold(position);
         } else if position >= self.duration() {
             // The server clock alone advances the queue; ended is never a command.
             self.advance(self.state.entry.unwrap());

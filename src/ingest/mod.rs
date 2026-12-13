@@ -36,8 +36,13 @@ pub struct Asset {
     source: Source,
     pub title: String,
     pub digest: Option<String>,
+    #[serde(skip)]
+    prefix: Option<std::sync::Arc<tempfile::TempDir>>,
     #[serde(default)]
     missing_original: bool,
+    // Preserve the original yt-dlp merge order on cache repair.
+    #[serde(default)]
+    audio_first: bool,
     pub duration: u64,
     #[serde(default)]
     pub fps: f64,
@@ -57,7 +62,9 @@ impl Asset {
             source,
             title,
             digest: None,
+            prefix: None,
             missing_original: false,
+            audio_first: false,
             duration: 0,
             fps: 0.,
             width: 0,
@@ -71,7 +78,14 @@ impl Asset {
     }
     // Small clips cost less to prepare once. For longer sources, an HLS
     // request can produce any missing window without waiting for earlier ones.
+    pub fn partial(&self) -> bool {
+        self.prefix.is_some()
+    }
+
     pub fn on_demand(&self) -> bool {
+        if self.partial() {
+            return true;
+        }
         self.duration > windows::WINDOW_MS * 2 && self.digest.is_some() && !self.missing_original
     }
 
@@ -126,8 +140,12 @@ impl Asset {
                 self.plan().into_iter().find(|v| v.0 == name)
             )
         };
-        PathBuf::from(".watch-party/artifacts")
-            .join(self.digest.as_deref().unwrap())
+        self.prefix
+            .as_ref()
+            .map_or_else(
+                || PathBuf::from(".watch-party/artifacts").join(self.digest.as_deref().unwrap()),
+                |dir| dir.path().to_owned(),
+            )
             .join(hash(recipe.as_bytes()))
     }
 
@@ -153,7 +171,7 @@ impl Asset {
     }
 
     pub fn progress(&self) -> Option<(usize, usize)> {
-        (self.duration > 0).then(|| {
+        (self.duration > 0 && !self.partial()).then(|| {
             (
                 self.tracks.len() + usize::from(self.preview),
                 self.plan().len() + 1,
@@ -261,12 +279,21 @@ impl Worker {
             };
             let asset = catalog.assets.get_mut(key).unwrap();
             match result {
+                Ok(updated) if updated.partial() => {
+                    *asset = updated;
+                    catalog.dirty.insert(key.clone());
+                    return;
+                }
                 Ok(mut updated) => {
                     updated.failures = 0;
                     *asset = updated;
                     self.cooldown.remove(key);
                 }
                 Err(message) => {
+                    if asset.partial() {
+                        // Only a first acquisition can publish a prefix.
+                        *asset = Asset::new(asset.source.clone(), asset.title.clone());
+                    }
                     asset.failures += 1;
                     if asset.failures < 3 {
                         self.cooldown.insert(
@@ -323,11 +350,12 @@ impl Worker {
         };
         catalog.checks.remove(key);
         let library = catalog.library.clone();
+        let progressive = asset.digest.is_none() && asset.failures == 0;
         let asset = asset.clone();
         let (tx, rx) = mpsc::channel();
         self.running = Some((key.clone(), rx));
         std::thread::spawn(move || {
-            let result = prepare::run(asset, job, &library);
+            let result = prepare::run(asset, job, &library, progressive.then_some(&tx));
             let _ = tx.send(result);
         });
     }

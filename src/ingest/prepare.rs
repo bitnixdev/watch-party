@@ -1,3 +1,4 @@
+mod prefix;
 mod thumbnail;
 pub use thumbnail::thumbnail;
 pub mod windows;
@@ -74,13 +75,14 @@ impl std::fmt::Display for ToolFailed {
 impl std::error::Error for ToolFailed {}
 
 fn run_tool(cmd: &mut Command, timeout: u64) -> Result<Vec<u8>> {
-    monitor(cmd, timeout, None)
+    monitor(cmd, timeout, None, || {})
 }
 
 fn monitor(
     cmd: &mut Command,
     timeout: u64,
     progress: Option<(&windows::Progress, u64)>,
+    mut poll: impl FnMut(),
 ) -> Result<Vec<u8>> {
     let mut out = tempfile::tempfile_in(".watch-party/work")?;
     let mut child = cmd
@@ -98,6 +100,7 @@ fn monitor(
         if let Some(status) = child.wait_timeout(interval)? {
             break status;
         }
+        poll();
         if let Some((job, duration)) = progress {
             // Read only the latest records without moving the worker's shared file offset.
             let mut tail = [0; 2048];
@@ -123,16 +126,27 @@ fn monitor(
 }
 
 fn downloader(dir: &Path) -> Result<Command> {
-    // Keep remote manifests away from media decoders. Allow portrait
-    // 1080x1920 posts and silent video when no combined format exists.
-    let formats = concat!(
-        "bv[width<=1080][height>1080][height<=1920][protocol=https]+ba[protocol=https]/",
-        "b[width<=1080][height>1080][height<=1920][protocol=https]/",
-        "bv[height<=1080][protocol=https]+ba[protocol=https]/",
-        "b[height<=1080][protocol=https]/",
-        "bv[height<=1080][protocol=https]/bv[width<=1080][height<=1920][protocol=https]"
-    );
+    download_command(dir, false)
+}
 
+fn download_command(dir: &Path, audio_first: bool) -> Result<Command> {
+    // Keep remote manifests away from decoders. For startup, download the
+    // smaller audio stream first so we can play the growing video with sound.
+    let pair = |video: &str| {
+        if audio_first {
+            format!("ba[protocol=https]+{video}")
+        } else {
+            format!("{video}+ba[protocol=https]")
+        }
+    };
+    let formats = [
+        pair("bv[width<=1080][height>1080][height<=1920][protocol=https]"),
+        "b[width<=1080][height>1080][height<=1920][protocol=https]".into(),
+        pair("bv[height<=1080][protocol=https]"),
+        "b[height<=1080][protocol=https]".into(),
+        "bv[height<=1080][protocol=https]/bv[width<=1080][height<=1920][protocol=https]".into(),
+    ]
+    .join("/");
     let mut cmd = sandbox::command("yt-dlp", None, Some(dir))?;
     cmd.args([
         "--ignore-config",
@@ -150,7 +164,7 @@ fn downloader(dir: &Path) -> Result<Command> {
         "--proxy",
         "",
         "-f",
-        formats,
+        &formats,
     ]);
     Ok(cmd)
 }
@@ -185,7 +199,14 @@ pub fn fetch_metadata(url: &str) -> Result<super::Metadata> {
     Ok(info)
 }
 
-pub fn run(mut asset: Asset, job: Job, library: &Library) -> std::result::Result<Asset, String> {
+type Updates = std::sync::mpsc::Sender<std::result::Result<Asset, String>>;
+
+pub fn run(
+    mut asset: Asset,
+    job: Job,
+    library: &Library,
+    updates: Option<&Updates>,
+) -> std::result::Result<Asset, String> {
     if !matches!(job, Job::Check) && !space_for(0) {
         return Err("Cache space reserve reached. Free space and retry.".into());
     }
@@ -196,7 +217,7 @@ pub fn run(mut asset: Asset, job: Job, library: &Library) -> std::result::Result
     match job {
         Job::Check => reconcile(&mut asset),
         Job::Acquire => {
-            acquire(&mut asset,library,&tmp).map_err(|error| {
+            acquire(&mut asset,library,&tmp,updates).map_err(|error| {
                 if error.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::StorageFull) {
                     return "Not enough space for a source copy. Free space and retry.";
                 }
@@ -255,7 +276,12 @@ fn publish(tmp: TempDir, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
+fn acquire(
+    asset: &mut Asset,
+    library: &Library,
+    tmp: &TempDir,
+    updates: Option<&Updates>,
+) -> Result<()> {
     let staged = tmp.path().join("source");
     match &asset.source {
         Source::Local { id, version } => {
@@ -283,8 +309,10 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
                 return Err("Remote downloads disabled".into());
             }
             let url = source.download_url().ok_or("unsupported video URL")?;
-            let out = run_tool(
-                downloader(tmp.path())?
+            asset.audio_first |= asset.digest.is_none();
+            let mut startup = prefix::Startup::default();
+            let out = monitor(
+                download_command(tmp.path(), asset.audio_first)?
                     .args([
                         "--socket-timeout",
                         "20",
@@ -301,6 +329,12 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
                     ])
                     .arg(url),
                 3600,
+                None,
+                || {
+                    if let Some(tx) = updates {
+                        startup.poll(tmp.path(), asset, tx);
+                    }
+                },
             )?;
             sandbox::validate(tmp.path())?;
             let file = fs::read_dir(tmp.path())?
@@ -332,8 +366,19 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
     if asset.digest.as_ref().is_some_and(|old| old != &digest) {
         return Err("source version changed".into());
     }
+    probe(asset, &staged, 60)?;
+    let path = original(&digest);
+    if !path.exists() {
+        fs::rename(staged, path)?;
+    }
+    asset.digest = Some(digest);
+    reconcile(asset);
+    Ok(())
+}
+
+fn probe(asset: &mut Asset, staged: &Path, timeout: u64) -> Result<serde_json::Value> {
     let output = run_tool(
-        sandbox::command("ffprobe", Some(&staged), None)?
+        sandbox::command("ffprobe", Some(staged), None)?
             .args([
                 "-v",
                 "error",
@@ -346,8 +391,8 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
                 "-of",
                 "json",
             ])
-            .arg(sandbox::input(&staged)),
-        60,
+            .arg(sandbox::input(staged)),
+        timeout,
     )?;
     let probe: serde_json::Value = serde_json::from_slice(&output)?;
     let streams = probe["streams"].as_array().ok_or("missing streams")?;
@@ -383,13 +428,7 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
     }
     asset.duration = (duration * 1000.).round() as u64;
     asset.audio = streams.iter().any(|s| s["codec_type"] == "audio");
-    let path = original(&digest);
-    if !path.exists() {
-        fs::rename(staged, path)?;
-    }
-    asset.digest = Some(digest);
-    reconcile(asset);
-    Ok(())
+    Ok(probe)
 }
 
 fn ffmpeg(asset: &Asset, dir: &Path, start_ms: u64) -> Result<Command> {
@@ -403,7 +442,10 @@ enum Vaapi {
 }
 
 fn input(asset: &Asset, dir: &Path, start_ms: u64, vaapi: Option<Vaapi>) -> Result<Command> {
-    let src = original(asset.digest.as_deref().unwrap());
+    let src = asset.prefix.as_ref().map_or_else(
+        || original(asset.digest.as_deref().unwrap()),
+        |dir| dir.path().join("start.mp4"),
+    );
     let mut cmd = if let Some(mode) = vaapi {
         let mut cmd = sandbox::vaapi(Some(&src), Some(dir))?;
         cmd.args(["-vaapi_device", sandbox::RENDER]);
@@ -580,6 +622,7 @@ fn encode(
             &mut cmd,
             if asset.on_demand() { 60 } else { 7200 },
             progress.map(|job| (job, duration_ms)),
+            || {},
         )?;
         Ok(())
     };

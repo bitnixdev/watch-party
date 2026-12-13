@@ -118,6 +118,9 @@ impl Store {
                 )?;
             }
             for key in &self.room.catalog.dirty {
+                if self.room.catalog.assets[key].partial() {
+                    continue;
+                }
                 tx.execute(
                     "INSERT OR REPLACE INTO assets VALUES (?1,?2)",
                     params![key, serde_json::to_string(&self.room.catalog.assets[key])?],

@@ -3,7 +3,7 @@ import { drawing } from "./drawing";
 import { Clock, correction, shouldCatchUp } from "./sync";
 
 type Room = {
-  current: { title:string; stage:string; error?:string; playable:boolean; preview:boolean } | null;
+  current: { title:string; stage:string; error?:string; playable:boolean; partial:boolean; preview:boolean } | null;
   entry: number | null; generation: number; revision: number;
   position: number; playing: boolean;
 };
@@ -235,7 +235,8 @@ function connect() {
 
 function receive(next: Snapshot) {
   if (state && next.room.revision < state.room.revision) return;
-  const changed = !state || state.room.entry !== next.room.entry || playable(state) !== playable(next);
+  const changed = !state || state.room.entry !== next.room.entry || playable(state) !== playable(next) ||
+    current(state)?.partial !== current(next)?.partial;
   const previous = state?.policies.find(p=>p.id===quality.value)?.bytes;
   const refresh = !state || changed || JSON.stringify(state.policies)!==JSON.stringify(next.policies);
   const reset = next.room.generation !== state?.room.generation ||
@@ -759,7 +760,7 @@ function render() {
     status.textContent = "Connecting…";
     return;
   }
-  status.textContent = !room.entry ? "Playlist empty" : (room.current?.title ?? "Test clip " + room.entry) + (preparing ? " · " + current()?.stage : "");
+  status.textContent = !room.entry ? "Playlist empty" : (room.current?.title ?? "Test clip " + room.entry) + (preparing || current()?.partial ? " · " + current()?.stage : "");
 }
 
 for (const event of ["waiting","canplay","seeked","playing","pause","ended","loadedmetadata"]) {
