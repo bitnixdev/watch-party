@@ -56,6 +56,28 @@ fn fixture(out: &Path) {
         let filter = format!(
             r"color=c=0x14242e:s={w}x{h}:r=25,drawgrid=w=iw/14:h=ih/8:c=white@0.055:t=1,drawtext=fontfile={font}:text='%{{pts\:hms}}':fontsize=h*0.18:fontcolor=white:x=(w-tw)/2:y=h*0.375,drawtext=fontfile={font}:text='|':fontsize=h*0.12:fontcolor=0x77efc3:x=w*(0.1+0.8*mod(t\,1)):y=h*0.65"
         );
+        if h == 144 {
+            assert!(
+                Command::new("ffmpeg")
+                    .args([
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        &filter,
+                        "-frames:v",
+                        "1",
+                        "-update",
+                        "1"
+                    ])
+                    .arg(out.join("fixture.jpg"))
+                    .arg("-y")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
         encode(
             &dir.join(h.to_string()),
             &[

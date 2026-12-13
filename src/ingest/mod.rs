@@ -3,7 +3,7 @@ pub use prepare::windows;
 mod sandbox;
 pub use sandbox::init as configure_workers;
 mod source;
-pub use prepare::{fetch_metadata, init};
+pub use prepare::{fetch_metadata, init, thumbnail};
 
 use crate::{ladder::VIDEO, room::Playback};
 use serde::{Deserialize, Serialize};

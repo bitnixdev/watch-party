@@ -147,7 +147,25 @@ pub fn queue(room: &Room) -> String {
                         custom("data-unavailable", disabled.to_string()),
                         custom("data-before", before.map(u64::to_string)),
                     ),
-                    icon(path),
+                    (
+                        if action == "play_entry" {
+                            let url = match entry {
+                                Some(a) => a.digest.as_ref().map(|_| format!("/thumbnail/{id}")),
+                                None => Some("/fixture.jpg".into()),
+                            };
+                            url.map(|url| {
+                                el::img((
+                                    custom("src", url),
+                                    custom("alt", ""),
+                                    custom("loading", "lazy"),
+                                    custom("decoding", "async"),
+                                ))
+                            })
+                        } else {
+                            None
+                        },
+                        icon(path),
+                    ),
                 )
             };
             el::li(

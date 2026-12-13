@@ -12,6 +12,9 @@ try {
   const cmd=Bun.spawn(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=256x144:rate=25",
     "-f","lavfi","-i","sine=frequency=440","-t","6","-c:v","libx264","-c:a","aac",video]);
   assert.equal(await cmd.exited,0);
+  const cover=join(dir,"cover.png");
+  assert.equal(Bun.spawnSync(["ffmpeg","-v","error","-f","lavfi","-i","color=red:s=120x120","-frames:v","1","-update","1",cover]).exitCode,0);
+  process.env.COVER=cover;
   const bin=join(dir,"bin");
   await mkdir(bin);
   const calls=join(dir,"calls");
@@ -21,6 +24,13 @@ if (process.argv.includes("--simulate")) {
   if (!process.argv.includes("--skip-download") || process.argv.includes("--no-simulate")) process.exit(1);
   appendFileSync(process.env.CALLS+".metadata",process.argv.at(-1)+"\\n");
   console.log(JSON.stringify({title:"A <video> & title",uploader:"Demo channel",duration:65,extractor:"youtube"}));
+  process.exit(0);
+}
+if (process.argv.includes("--write-thumbnail")) {
+  if (!process.argv.includes("--skip-download") || !process.argv.includes("thumbnail:cover.%(ext)s")) process.exit(1);
+  appendFileSync(process.env.CALLS+".covers",process.argv.at(-1)+"\\n");
+  if (process.argv.at(-1).endsWith("resumeJob01")) appendFileSync("cover.png","broken");
+  else copyFileSync(process.env.COVER,"cover.png");
   process.exit(0);
 }
 appendFileSync(process.env.CALLS,JSON.stringify(process.argv.slice(2))+"\\n");
@@ -73,10 +83,17 @@ console.log("A <video> & title");
   await p.waitForFunction(()=>document.querySelectorAll('li.asset small[title*="Ready"]').length===2);
   assert((await p.innerText("#queue")).includes("A <video> & title"));
   assert.equal(await p.locator("#queue video").count(),0);
+  await p.waitForFunction(()=>Array.from(document.querySelectorAll<HTMLImageElement>("li.asset img")).filter(i=>i.naturalWidth===108 && i.naturalHeight===108).length===2);
+  const artwork = await p.locator("li.asset img").first().getAttribute("src");
+  assert.match(artwork!,/^\/thumbnail\/\d+$/);
+  const response=await fetch(url+artwork);
+  assert.equal(response.headers.get("content-type"),"image/jpeg");
+  assert.equal(await readFile(calls+".covers","utf8"),"https://www.youtube.com/watch?v=abcdefgh-_0\n");
   const remove = p.locator('li.asset [data-action="remove"]').first();
   await remove.click();
   await remove.click();
   await p.waitForSelector("li.asset",{state:"detached"});
+  assert.equal((await fetch(url+artwork)).status,404);
   proc.kill();
   await proc.exited;
   proc=await launch();
@@ -85,6 +102,8 @@ console.log("A <video> & title");
   await enqueue("https://youtube.com/shorts/abcdefgh-_0");
   assert.equal(await readFile(calls+".metadata","utf8"),lookups);
   await p.waitForSelector('li.asset small[title*="Ready"]');
+  await p.waitForFunction(()=>document.querySelector<HTMLImageElement>("li.asset img")?.naturalWidth===108);
+  assert.equal(await readFile(calls+".covers","utf8"),"https://www.youtube.com/watch?v=abcdefgh-_0\n");
   const args=JSON.parse((await readFile(calls,"utf8")).trim());
   assert.equal(args.at(-1),"https://www.youtube.com/watch?v=abcdefgh-_0");
   assert(args.includes("--proxy"));
@@ -99,6 +118,8 @@ console.log("A <video> & title");
   await proc.exited;
   proc=await launch();
   await p.waitForFunction(()=>document.querySelectorAll('li.asset small[title*="Ready"]').length===2);
+  // Identical media under another post with unreadable artwork uses a video frame.
+  await p.waitForFunction(()=>document.querySelector<HTMLImageElement>("li.asset:last-child img")?.naturalWidth===192);
   assert.equal((await readFile(calls,"utf8")).trim().split("\n").length,3);
   await enqueue("https://twitter.com/demo/status/123456789?s=20");
   await enqueue("https://x.com/demo/status/123456789");

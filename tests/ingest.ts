@@ -56,6 +56,7 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll('li.asset small[title*="Ready"]').length===2);
   assert(requests.some(r=>r.endsWith("/master.m3u8")));
   await page.waitForSelector('li.asset small[title*="144p, 180p"]');
+  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>("li.asset img")?.naturalWidth===192);
   assert.equal((await readdir(join(managed,"sources"))).length,1);
   const artifacts=join(managed,"artifacts");
   const digests=await readdir(artifacts);

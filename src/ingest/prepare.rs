@@ -1,3 +1,5 @@
+mod thumbnail;
+pub use thumbnail::thumbnail;
 pub mod windows;
 
 use super::{Asset, Job, Library, Source, Track, sandbox, source};

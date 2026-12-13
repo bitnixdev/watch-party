@@ -124,16 +124,23 @@ ol { margin: 16px 0; padding: 0; }
 li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; border-top: 1px solid var(--line); padding: 15px 0; }
 li span { margin-right: auto; font-weight: 550; overflow-wrap: anywhere; }
 #queue li {
-  --cell: 34px; display: grid; grid-template-columns: var(--cell) minmax(0,1fr) auto repeat(3,var(--cell));
+  --cell: 34px; display: grid; grid-template-columns: 76px minmax(0,1fr) auto repeat(3,var(--cell));
   gap: 0; padding: 6px 0; font-size: 14px;
 }
 #queue span { margin: 0 6px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 #queue small { text-align: right; min-width: 6ch; font-size: 13px; font-variant-numeric: tabular-nums; padding-right: 6px; }
 #queue li > button { display: grid; place-items: center; padding: 0; min-width: 0; min-height: 38px; }
 #queue svg { width: 18px; height: 18px; }
+#queue [data-action="play_entry"] { position: relative; height: 44px; overflow: hidden; background: #080d10; }
+#queue img { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: contain; }
+#queue [data-action="play_entry"] img + svg, #queue [title="Select"]:has(img)::before {
+  position: absolute; bottom: 2px; right: 2px; z-index: 1;
+  width: 19px; height: 19px; padding: 2px; background: #071116dc; border-radius: 50%;
+}
 #queue [title="Play"] svg { fill: currentColor; }
+#queue [data-action="play_entry"]:hover { outline: 1px solid var(--accent); }
 #queue [title="Select"] svg { display: none; }
-#queue [title="Select"]::before { content: "✓"; font-size: 18px; }
+#queue [title="Select"]::before { content: "✓"; font-size: 13px; line-height: 15px; }
 #queue [data-action="remove"]:hover { color: #ffaca9; }
 #queue li > div { grid-column: 2 / -1; margin-left: 6px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 #queue li > div button { color: var(--accent); }
@@ -211,7 +218,10 @@ body:has(#picker[open]) { overflow: hidden; }
 }
 @media (max-width: 380px) {
   footer { --size: 36px; }
-  #queue li { --cell: 31px; }
+  #queue li { --cell: 31px; grid-template-columns: 64px minmax(0,1fr) repeat(3,var(--cell)); }
+  #queue li > button { grid-row: 1 / 3; }
+  #queue span, #queue small { grid-column: 2; text-align: left; }
+  #queue small { padding-left: 6px; grid-row: 2; }
   #keep-label { gap: 3px; padding: 0; }
   .bar:has(#draw[aria-pressed=true]) #mute { display: none; }
 }

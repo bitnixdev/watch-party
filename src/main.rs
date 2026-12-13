@@ -74,6 +74,11 @@ enum Input {
         tx: oneshot::Sender<Option<ingest::Lookup>>,
     },
     #[serde(skip)]
+    Thumbnail {
+        id: u64,
+        tx: oneshot::Sender<Option<(ingest::Asset, bool)>>,
+    },
+    #[serde(skip)]
     Browse {
         collection: ui::Collection,
         tx: oneshot::Sender<ui::Listings>,
@@ -177,6 +182,19 @@ fn coordinate(
                 Input::Lookup { link, tx } => {
                     let _ = tx.send(store.room.catalog.lookup(&link));
                 }
+                Input::Thumbnail { id, tx } => {
+                    let room = &store.room;
+                    let asset = room
+                        .state
+                        .sources
+                        .get(&id)
+                        .and_then(|key| room.catalog.assets.get(key));
+                    let _ = tx.send(
+                        asset
+                            .filter(|a| room.state.queue.contains(&id) && a.digest.is_some())
+                            .map(|a| (a.clone(), room.catalog.library.downloads)),
+                    );
+                }
                 Input::Browse { collection, tx } => {
                     let _ = tx.send(collection.entries(&store.room));
                 }
@@ -207,6 +225,29 @@ fn coordinate(
             let _ = reply.send(ok);
         }
     }
+}
+
+async fn thumbnail(
+    State(service): State<Service>,
+    axum::extract::Path(id): axum::extract::Path<u64>,
+) -> std::result::Result<impl IntoResponse, StatusCode> {
+    let (tx, rx) = oneshot::channel();
+    service
+        .events
+        .try_send(Event {
+            viewer: 0,
+            input: Input::Thumbnail { id, tx },
+            reply: None,
+        })
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let (asset, downloads) = rx
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let image = ingest::thumbnail(asset, downloads)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok(([("content-type", "image/jpeg")], image))
 }
 
 async fn metadata(
@@ -553,6 +594,16 @@ async fn main() -> Result<()> {
             post(metadata).layer(axum::extract::DefaultBodyLimit::max(2048)),
         )
         .route("/room", get(upgrade))
+        .route("/thumbnail/{id}", get(thumbnail))
+        .route(
+            "/fixture.jpg",
+            get(|| async {
+                (
+                    [("content-type", "image/jpeg")],
+                    include_bytes!(concat!(env!("OUT_DIR"), "/fixture.jpg")).as_slice(),
+                )
+            }),
+        )
         .route("/hls/{viewer}/{version}/{*path}", get(media::serve))
         .route("/session", get(|| async { StatusCode::NO_CONTENT }));
     if service.access.private() {

@@ -32,6 +32,8 @@ The last viewer leaving pauses the room. Restarting from the same directory rest
 
 ## Add your own videos
 
+The server fetches provider artwork on demand for acquired playlist entries and caches a small JPEG locally. For library videos or missing artwork it extracts a frame instead. Viewers load thumbnails from the room, never from the provider.
+
 Under **Add to playlist**, paste an HTTPS link to a public post on YouTube, X/Twitter, TikTok, Instagram, Reddit or another [supported site](docs/operations.md#public-video-links). Choose **Fetch** to preview the title, creator and duration when available, then **Add to playlist** to start downloading. Editing the link clears the preview. Watch Party uses yt-dlp without account cookies. Use videos you have permission to download. To add local files instead, point the server at a library:
 
 ```sh

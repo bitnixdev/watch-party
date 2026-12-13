@@ -66,7 +66,7 @@ try {
   proc=await launch();
   const a=await newPage(),b=await newPage(),guest=await newPage();
   const anon=guest.request;
-  for (const path of ["/","/room","/session","/browse/library","/browse/recent","/scripts/client.js","/style.css","/hls/1/1/master.m3u8",
+  for (const path of ["/","/room","/session","/browse/library","/browse/recent","/scripts/client.js","/style.css","/thumbnail/1","/fixture.jpg","/hls/1/1/master.m3u8",
     "/hls/1/1/240/index.m3u8","/hls/1/1/240/init.mp4","/hls/1/1/240/0.m4s",
     "/hls/1/1/audio/0.m4s","/hls/1/1/preview/index.vtt","/hls/1/1/preview/0.jpg"]){
     const result=await anon.get(origin+path,{headers:{Origin:origin,Range:"bytes=0-19"}});
