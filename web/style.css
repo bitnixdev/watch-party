@@ -26,10 +26,10 @@ body button, select {
 }
 body button:disabled { opacity: .5; cursor: default; }
 body button:hover:not(:disabled) { background: #344550; }
-body :is(.join, .play, #enqueue, #fetch, [aria-pressed="true"], [aria-expanded="true"]) {
+body :is(.play, #enqueue, #fetch, [aria-pressed="true"], [aria-expanded="true"]) {
   background: var(--accent); color: #0c291f;
 }
-body :is(.join, .play, #enqueue, #fetch, [aria-pressed="true"], [aria-expanded="true"]):hover:not(:disabled) { background: #adf6d9; }
+body :is(.play, #enqueue, #fetch, [aria-pressed="true"], [aria-expanded="true"]):hover:not(:disabled) { background: #adf6d9; }
 body :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 /* One stage at every size. Opening the queue never resizes the video or ink. */

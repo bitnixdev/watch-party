@@ -52,7 +52,7 @@ try {
     });
     page.on("request", req => { if (req.url().includes("/hls/")) media.add(page); });
     await page.goto(url);
-    await page.waitForSelector(".join:enabled");
+    await page.waitForSelector("#quality:enabled");
     assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   }
   assert.equal(media.size, 0);
@@ -60,12 +60,12 @@ try {
   await a.waitForSelector("#queue li:nth-child(3)");
   await a.click('[aria-label="Up test clip 3"]');
   await b.waitForSelector('#queue li:nth-child(2) [aria-label="Down test clip 3"]');
-  await a.click(".join");
+  await a.selectOption("#quality","240");
   await a.click(".play");
   await at(a,1,true);
   await Bun.sleep(2000);
   assert(!media.has(b));
-  await b.click(".join");
+  await b.selectOption("#quality","240");
   await at(b,1,true);
   await Bun.sleep(1200);
   assert((await position(b)) > 2);

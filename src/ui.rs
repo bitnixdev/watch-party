@@ -246,7 +246,7 @@ struct Tools {
         button,
         id = "toggle-queue",
         bluth::attr::custom("aria-controls", "playlist"),
-        bluth::attr::custom("aria-expanded", "true")
+        bluth::attr::custom("aria-expanded", "false")
     )]
     queue: &'static str,
     #[el(button, id = "logout", hidden = true)]
@@ -257,7 +257,7 @@ struct Tools {
 struct Layout {
     #[el(section)]
     player: Player,
-    #[el(aside, id = "playlist")]
+    #[el(aside, id = "playlist", hidden = true)]
     queue: Queue,
 }
 
@@ -364,8 +364,6 @@ struct Status {
 
 #[derive(Element)]
 struct Controls {
-    #[el]
-    join: Button,
     #[el]
     play: Button,
     #[el(button, id = "skip")]
@@ -506,15 +504,14 @@ pub async fn invite() -> impl IntoResponse {
         head: InviteHead::new("Invitation · Watch Party"),
         main: Admission {
             title: "Watch Party",
-            message: "You’re invited to a private room. Choose your data limit inside before any video loads.",
-            enter: button("enter", "Enter room"),
+            message: "Checking invitation…",
+            enter: button("enter", "Try again"),
         },
     }
 }
 
 pub async fn page() -> impl IntoResponse {
     let controls = Controls::new(
-        button("join", "Join playback"),
         Button {
             title: Some("Space to play or pause · , and . to step"),
             ..button("play", "Play")
@@ -537,6 +534,7 @@ pub async fn page() -> impl IntoResponse {
             limit: Limit {
                 label: "Data limit",
                 quality: [
+                    ("", "Choose data limit…"),
                     ("audio", "Audio only"),
                     ("144", "Extreme saver · 144p"),
                     ("240", "Data saver · 240p"),

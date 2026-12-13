@@ -4,10 +4,7 @@ window.addEventListener("hashchange", () => location.reload());
 const message = document.querySelector("#message")!;
 const enter = document.querySelector<HTMLButtonElement>("button.enter")!;
 const invalid = "This invitation is missing, expired or revoked. Ask for a new link.";
-if (/^[0-9a-f]{64}$/.test(invite)) enter.disabled = false;
-else message.textContent = invalid;
-
-enter.onclick = async () => {
+async function redeem() {
   enter.disabled = true;
   message.textContent = "Checking invitation…";
   try {
@@ -20,9 +17,18 @@ enter.onclick = async () => {
       return;
     }
     if (!response.ok) throw new Error();
+    // Avoid repeatedly redeeming the invite if the browser blocks cookies.
+    if (!(await fetch("/session",{redirect:"error"})).ok) {
+      message.textContent = "Allow cookies for this site to open the room.";
+      enter.disabled = false;
+      return;
+    }
     location.reload();
   } catch {
     message.textContent = "Couldn’t reach the room. Try again.";
     enter.disabled = false;
   }
-};
+}
+enter.onclick = redeem;
+if (/^[0-9a-f]{64}$/.test(invite)) void redeem();
+else message.textContent = invalid;

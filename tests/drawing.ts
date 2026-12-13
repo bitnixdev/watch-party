@@ -8,7 +8,8 @@ const proc = await launch();
 async function join(page: Page) {
   page.setDefaultTimeout(10000);
   await page.goto(url);
-  await page.click(".join");
+  await page.waitForSelector("#quality:enabled");
+  if (!await page.inputValue("#quality")) await page.selectOption("#quality","240");
   await page.waitForSelector("#ink:visible");
 }
 

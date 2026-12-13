@@ -64,7 +64,7 @@ try {
   const init=files.filter(f=>f.endsWith("init.mp4"));
   assert.equal(init.length,3);
   const originalTime=(await stat(join(folder,init[0]))).mtimeMs;
-  await page.click(".join");
+  await page.selectOption("#quality","240");
   await page.click(".play");
   await page.waitForFunction(()=>document.querySelector("video")!.currentTime>0.35);
   assert.match(await page.innerText("time"),/0:12/);
@@ -105,7 +105,8 @@ try {
   await proc.exited;
   await unlink(join(folder,init[1]));
   proc=await launch();
-  await page.waitForFunction(()=>document.querySelector(".join:not(:disabled)") && document.querySelectorAll("li.asset").length===2);
+  await page.waitForFunction(()=>document.querySelector("#quality:not(:disabled)") && document.querySelectorAll("li.asset").length===2);
+  if (await page.locator("#playlist").isHidden()) await page.click("#toggle-queue");
   await page.waitForSelector("li.asset:has-text('0:12'):has-text('Ready')");
   assert((await stat(join(folder,init[1]))).isFile());
   assert.equal((await stat(join(folder,init[0]))).mtimeMs,originalTime);

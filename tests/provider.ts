@@ -79,7 +79,7 @@ console.log("A <video> & title");
   proc.kill();
   await proc.exited;
   proc=await launch();
-  await p.waitForSelector(".join:enabled");
+  await p.waitForSelector("#quality:enabled");
   const lookups = await readFile(calls+".metadata","utf8");
   await enqueue("https://youtube.com/shorts/abcdefgh-_0");
   assert.equal(await readFile(calls+".metadata","utf8"),lookups);

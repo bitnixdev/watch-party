@@ -5,5 +5,5 @@ h1::before { content: ""; display: inline-block; width: 7px; height: 21px; borde
 p { color:#bbc8ce; }
 button { font:inherit; font-weight:600; background:#85ebc5; color:#0c291f; border:0; padding:12px 20px; border-radius:6px; cursor:pointer; }
 button:hover { background:#adf6d9; }
-button:disabled { opacity:.55; cursor:default; }
+button:disabled { display:none; }
 button:focus-visible { outline:2px solid #85ebc5; outline-offset:4px; }

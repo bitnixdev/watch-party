@@ -36,7 +36,7 @@ try {
     });
   });
   await page.goto(url);
-  await page.waitForSelector(".join:enabled");
+  await page.waitForSelector("#quality:enabled");
   await page.evaluate(() => {
     const add = document.querySelector<HTMLButtonElement>(".add")!;
     add.click(); add.click(); add.click();
@@ -47,7 +47,8 @@ try {
   assert.equal(await page.locator("#queue li").count(),2);
   assert.equal(operations.length,2);
   assert.equal(operations[0],operations[1]);
-  await page.click(".join");
+  await page.selectOption("#quality","240");
+  await page.waitForSelector(".play:enabled");
   const settingsTop=()=>page.locator("#limit").evaluate(e=>e.getBoundingClientRect().top);
   const idleTop=await settingsTop();
   await page.click("#skip");

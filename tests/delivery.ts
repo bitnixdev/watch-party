@@ -53,16 +53,14 @@ try {
   const cdp = await slow.context().newCDPSession(slow);
   await Promise.all([slow,fast].map(async p=>{
     await p.goto(url);
-    await p.waitForSelector(".join:enabled");
-    assert.equal(await p.inputValue("#quality"),"240");
+    await p.waitForSelector("#quality:enabled");
+    assert.equal(await p.inputValue("#quality"),"");
   }));
-  await fast.selectOption("#quality","720");
-  await fast.waitForSelector(".join:enabled");
   assert.equal(a.requests.length+b.requests.length,0);
   await cdp.send("Network.emulateNetworkConditions",{
     offline:false,latency:140,downloadThroughput:55000,uploadThroughput:100000
   });
-  await Promise.all([slow.tap(".join"),fast.tap(".join")]);
+  await Promise.all([slow.selectOption("#quality","240"), fast.selectOption("#quality","720")]);
   await fast.tap(".play");
   await Promise.all([playing(slow,false),playing(fast,false)]);
   await Bun.sleep(2000);
@@ -99,8 +97,9 @@ try {
   const audioMaster=a.requests.findLast(p=>p.endsWith("master.m3u8"))!;
   check(a.requests.filter(p=>p.startsWith(audioMaster.slice(0,audioMaster.lastIndexOf("/")+1))),0);
   await fast.reload();
-  await fast.waitForSelector(".join:enabled");
+  await fast.waitForSelector(".play:enabled");
   assert.equal(await fast.inputValue("#quality"),"144");
+  await playing(fast,false);
   console.log("Touch layout, saved ceiling, cap enforcement and local quality switching passed");
 } finally {
   await Promise.all([chrome.close(),safari.close()]);

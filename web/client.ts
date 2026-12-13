@@ -38,7 +38,6 @@ displayName.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) displayN
 function joinRoom() { send({type:"join",name:displayName.value}); }
 function current(s = state) { return s?.room.current; }
 function playable(s = state) { return !!s?.room.entry && (current(s)?.playable ?? true); }
-const join = button(".join");
 const play = button(".play");
 const add = button(".add");
 const skip = button("#skip");
@@ -66,6 +65,8 @@ let lastMessage = 0;
 const delivery = new Delivery(video, quality, exitPlayback);
 let state: Snapshot | undefined;
 let joined = false;
+// A saved limit is permission to start, not permission to override Leave.
+let stopped = false;
 let active = false;
 let aligning = true;
 let starting = false;
@@ -77,7 +78,7 @@ function showQueue(open: boolean) {
   queueToggle.setAttribute("aria-expanded", String(open));
   el("#playlist").hidden = !open;
 }
-showQueue(true);
+showQueue(location.pathname !== "/invite" && !quality.value);
 queueToggle.onclick = () => showQueue(!!el("#playlist").hidden);
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !el("#playlist").hidden && !picker.open) {
@@ -92,7 +93,7 @@ video.preservesPitch = true;
 let policyRequest = 0;
 
 function requestPolicy() {
-  if (playable() && state?.policies.some(p=>p.id===quality.value)) send({ type:"policy", id:quality.value, entry:state?.room.entry, request:++policyRequest });
+  if (quality.value && playable() && state?.policies.some(p=>p.id===quality.value)) send({ type:"policy", id:quality.value, entry:state?.room.entry, request:++policyRequest });
 }
 
 function send(data: object) {
@@ -143,16 +144,12 @@ function connect() {
         viewer = msg.viewer;
         logout.hidden = !msg.private;
         sentBytes = 0;
-        if (joined) joinRoom();
         for (const intent of pending.values()) transmit(intent);
         break;
       case "policy":
         if (msg.request !== policyRequest) break;
         if (!msg.url && state?.room.entry) break;
-        if (delivery.accept(msg.id,msg.url) && joined && state) {
-          aligning = true;
-          delivery.attach(target(state),true);
-        }
+        if (delivery.accept(msg.id,msg.url)) startWatching();
         render();
         break;
       case "pong":
@@ -183,7 +180,7 @@ function connect() {
   };
   ws.onclose = async () => {
     state = undefined;
-    active = false;
+    joined = active = false;
     aligning = true;
     clock = new Clock();
     delivery.reset();
@@ -226,7 +223,7 @@ function receive(next: Snapshot) {
   const wasActive = active;
   active = next.active.includes(viewer);
   if (wasActive && !active && joined) {
-    exitPlayback("You left the active group. Join again to catch up.");
+    exitPlayback("Press Play to catch up with the room.");
   }
   render();
   sync();
@@ -262,7 +259,7 @@ function startVideo() {
   starting = true;
   video.play().catch(error => {
     if (error.name !== "AbortError" && joined)
-      exitPlayback("Playback was blocked. Join again to retry.");
+      exitPlayback("Playback was blocked. Press Play to retry.");
   }).finally(() => { starting = false; });
 }
 
@@ -297,6 +294,7 @@ function sync() {
 }
 
 function exitPlayback(reason = "") {
+  stopped = true;
   joined = false;
   scrub = undefined;
   preview.hidden = true;
@@ -307,6 +305,10 @@ function exitPlayback(reason = "") {
 }
 
 quality.onchange = () => {
+  if (!quality.value) return;
+  if (!joined) showQueue(false);
+  stopped = false;
+  notice.textContent = "";
   preview.hidden = true;
   delivery.remember();
   delivery.reset();
@@ -315,27 +317,42 @@ quality.onchange = () => {
   render();
 };
 
-join.onclick = () => {
-  if (!playable() || !state || !delivery.available || joined) return;
-  delivery.remember();
-  notice.textContent = "";
+function startWatching() {
+  if (stopped || !state || !playable() || !delivery.available) return;
+  // Defer new background viewers, but don't strand an already active
+  // desktop viewer when the room changes clips in another tab.
+  if (!joined && document.hidden && !document.pictureInPictureElement) return;
+  const switching = joined;
   joined = aligning = true;
-  showQueue(false);
   render();
-  delivery.attach(target(state),false);
-  if (joined) joinRoom();
-};
+  if (!switching) {
+    notice.textContent = "";
+    joinRoom();
+  }
+  void delivery.attach(target(state),switching);
+}
 
 function suspend() {
-  if (joined && !document.pictureInPictureElement)
-    exitPlayback("Playback left in the background. Join again to catch up.");
+  if (!joined || document.pictureInPictureElement) return;
+  exitPlayback();
+  stopped = false;
+}
+function restore() {
+  if (!joined && !document.hidden) startWatching();
 }
 window.addEventListener("pagehide",suspend);
+window.addEventListener("pageshow",restore);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && matchMedia("(pointer: coarse)").matches) suspend();
+  else restore();
 });
 leave.onclick = () => exitPlayback();
-play.onclick = () => command(state?.room.playing ? "pause" : "play");
+play.onclick = () => {
+  if (joined) return command(state?.room.playing ? "pause" : "play");
+  stopped = false;
+  notice.textContent = "";
+  startWatching();
+};
 document.addEventListener("keydown", e => {
   if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
       picker.open || !joined || (e.target as HTMLElement).closest("input,textarea,select,[contenteditable]")) return;
@@ -520,27 +537,26 @@ function stamp(ms: number) {
 function render() {
   const room = state?.room;
   const empty = !room?.entry;
-  const unavailable = playable() && !state?.policies.some(p=>p.id===quality.value);
+  const unavailable = !!quality.value && playable() && !state?.policies.some(p=>p.id===quality.value);
   const preparing = !empty && (!playable() || unavailable);
   el("#prompt").hidden = joined && !empty && !preparing;
   video.hidden = !joined || empty || preparing;
   el("#prompt").textContent = !room ? "Connecting…" : empty ? "Open the playlist to add a video" :
     current()?.title ?? "Test clip " + room.entry;
   if (preparing) el("#prompt").textContent = unavailable ? "Waiting for your data limit" : current()?.error || current()?.stage || "Preparing…";
+  if (room && !empty && !quality.value) el("#prompt").textContent = "Choose a data limit to watch";
   el("#audio").hidden = !joined || empty || preparing || quality.value !== "audio";
   quality.disabled = !state;
-  join.disabled = empty || !delivery.available || active;
-  join.hidden = joined;
-  play.hidden = !joined;
+  play.hidden = !joined && !stopped;
   el("#pending").textContent = pending.size
     ? (state ? "Confirming " : "Reconnecting to confirm ") + [...pending.values()].map(x=>x.label).join(", ") + "…"
     : "";
-  play.disabled = empty || !active || !joined || pending.has("transport");
-  seek.disabled = play.disabled || preparing || !delivery.available;
+  play.disabled = empty || (joined ? !active : !delivery.available) || pending.has("transport");
+  seek.disabled = !joined || play.disabled || preparing || !delivery.available;
   skip.disabled = empty || pending.has("transport");
   resume.disabled = pending.has("transport");
-  play.ariaPressed = String(!!room?.playing);
-  play.textContent = room?.playing ? "Pause" : room?.position === duration ? "Replay" : "Play";
+  play.ariaPressed = String(joined && !!room?.playing);
+  play.textContent = !joined ? "Play" : room?.playing ? "Pause" : room?.position === duration ? "Replay" : "Play";
   mute.hidden = leave.hidden = !joined;
   add.disabled = button("#enqueue").disabled = button("#library").disabled = button("#recent").disabled = !state || pending.has("add");
   if (!state && picker.open) picker.close();
@@ -575,7 +591,7 @@ function render() {
 for (const event of ["waiting","canplay","seeked","playing","pause","ended","loadedmetadata"]) {
   video.addEventListener(event, () => { sync(); report(); });
 }
-video.onerror = () => { if (joined) exitPlayback("Could not load the clip. Join again to retry."); };
+video.onerror = () => { if (joined) exitPlayback("Could not load the clip. Press Play to retry."); };
 // Dim idle playback controls without disabling keyboard or touch interaction.
 let idle: ReturnType<typeof setTimeout>;
 function reveal() {

@@ -83,25 +83,25 @@ try {
     assert.equal(r.status(),403);
   }
   assert.equal((await anon.post(origin+"/session",{data:{invite:"0".repeat(64)},headers:{Origin:origin}})).status(),403);
-  async function enter(page: typeof a,link:string){
+  async function enter(page: typeof a,link:string,saved = ""){
     const urls:string[]=[];
     page.on("request",r=>urls.push(r.url()));
     const result=await page.goto(link);
     assert.equal(result?.headers()["referrer-policy"],"no-referrer");
-    await page.waitForSelector(".enter:enabled");
-    assert.equal(page.url(),link);
-    await page.click(".enter");
-    await page.waitForSelector(".join:enabled");
+    await page.waitForSelector("#quality:enabled");
+    assert.equal(await page.locator(".enter,.join").count(),0);
     assert.equal(page.url(),link);
     assert(await page.locator("#sources").isHidden());
-    assert(await page.locator("#library").isVisible());
+    assert(await page.locator("#playlist").isHidden());
     assert.equal(await page.locator("header").count(),0);
     assert.equal(await page.locator("footer :is(#presence,#logout,#toggle-queue)").count(),3);
     await page.click("#toggle-queue");
-    assert(await page.locator("#playlist").isHidden());
+    assert(await page.locator("#library").isVisible());
     await page.click("#toggle-queue");
-    assert(await page.locator("#playlist").isVisible());
-    assert(!urls.some(x=>x.includes(link.split("#")[1])||x.includes("/hls/")));
+    assert(!urls.some(x=>x.includes(link.split("#")[1])));
+    assert.equal(await page.inputValue("#quality"),saved);
+    if (saved) await page.waitForSelector(".play:enabled");
+    else assert(!urls.some(x=>x.includes("/hls/")));
     const [cookie]=await page.context().cookies();
     assert(cookie.secure && cookie.httpOnly && cookie.sameSite==="Strict" && cookie.name.startsWith("__Host-"));
     assert.equal(await page.evaluate(()=>document.cookie),"");
@@ -115,7 +115,7 @@ try {
   assert.equal((await a.request.get(origin+"/room",{headers:wsHeaders})).status(),403);
   assert.equal((await a.request.post(origin+"/logout",{headers:{Origin:"https://wrong.test"}})).status(),403);
   const stream=a.waitForRequest(r=>r.url().endsWith("master.m3u8"));
-  await a.click(".join");
+  await a.selectOption("#quality","240");
   const master=(await stream).url();
   const segment=master.replace("master.m3u8","audio/0.m4s");
   assert.equal((await b.request.get(master)).status(),404);
@@ -123,6 +123,12 @@ try {
   assert.equal((await a.request.get(segment,{headers:{Range:"bytes=0-19"}})).status(),206);
   await a.click(".play");
   await a.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
+  await b.selectOption("#quality","144");
+  await b.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
+  await b.reload();
+  await b.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
+  assert.equal(await b.inputValue("#quality"),"144");
+  assert(await b.locator("#playlist").isHidden());
   // Two active viewers plus two idle connections fill the room. Reject the
   // next upgrade without stalling the existing viewers or media requests.
   const admitted=await b.evaluate(async()=>{
@@ -149,7 +155,7 @@ try {
   proc.kill(); await proc.exited;
   proc=await launch();
   await b.reload();
-  await b.waitForSelector(".join:enabled");
+  await b.waitForSelector(".play:enabled");
   assert.equal(b.url(),first);
   const replacement=admin("rotate");
   assert.match(admin("access"), /Invite 2 never expires/);
@@ -159,7 +165,7 @@ try {
   await guest.click("#logout");
   await guest.waitForSelector("text=Open a valid invitation");
   assert.equal((await anon.get(origin+"/session")).status(),401);
-  await enter(b,replacement);
+  await enter(b,replacement,"144");
   admin("revoke-invite","2");
   await b.waitForSelector("text=Open a valid invitation");
   console.log("HTTPS invitation, cookie, origin, media ownership, revocation, rotation, restart and logout passed");

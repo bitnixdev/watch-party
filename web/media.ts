@@ -12,10 +12,11 @@ export class Delivery {
 
   constructor(readonly video: HTMLVideoElement, readonly select: HTMLSelectElement,
               private error: (message: string) => void) {
-    let saved = "240";
+    let saved = "";
     try { saved = localStorage.getItem("quality") || saved; } catch {}
     select.value = saved;
-    if (!select.value) select.value = "240";
+    if (!select.value) select.value = "";
+    select.options[0].disabled = true;
   }
 
   init(policies: Policy[]) {
@@ -28,6 +29,7 @@ export class Delivery {
 
   estimate(position: number, duration: number) {
     const bytes = this.policies.find(p => p.id === this.select.value)?.bytes;
+    if (!this.select.value) return "";
     if (!bytes || !duration) return "Waiting for a data estimate…";
     const remaining = bytes * (1 - position / duration) / 1e6;
     return "Est. " + Math.ceil(bytes * 3.6 / duration) + " MB/hour · " +
@@ -103,7 +105,7 @@ export class Delivery {
       });
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal && version === this.version)
-          this.error("Stream unavailable. Try a lower data limit or join again.");
+          this.error("Stream unavailable. Try a lower data limit or press Play to retry.");
       });
       hls.attachMedia(video);
       hls.loadSource(url);
@@ -113,10 +115,10 @@ export class Delivery {
       this.error("This browser cannot play HLS. Try a current browser.");
       return;
     }
-    // Keep the initial play inside the user gesture for native Safari.
+    // Muted playback can start without a gesture on most browsers.
     video.play().catch(error => {
       if (error.name !== "AbortError" && version === this.version)
-        this.error("Playback was blocked. Join again to retry.");
+        this.error("Playback was blocked. Press Play to retry.");
     });
   }
 }

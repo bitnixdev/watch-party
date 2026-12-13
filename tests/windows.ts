@@ -32,10 +32,10 @@ try {
   await p.click('[aria-label="Add Long"]');
   await p.waitForSelector("li.asset");
   await p.click("#skip");
-  await p.waitForSelector(".join:enabled");
+  await p.waitForSelector("#quality:enabled");
   await p.waitForFunction(()=>document.querySelector("#status")!.textContent!.startsWith("Long"));
   assert.equal(paths.length,0);
-  await p.click(".join");
+  await p.selectOption("#quality","240");
   await p.click(".play");
   await p.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
   console.log("Add to playing (ms):", Math.round(performance.now()-start));
