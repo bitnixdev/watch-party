@@ -1,4 +1,6 @@
 mod prepare;
+mod sandbox;
+pub use sandbox::init as configure_workers;
 mod source;
 pub use prepare::init;
 

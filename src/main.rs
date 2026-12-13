@@ -1,3 +1,4 @@
+mod access;
 mod ingest;
 mod ladder;
 mod media;
@@ -6,14 +7,14 @@ mod store;
 mod ui;
 
 use axum::{
-    Router,
+    Extension, Router,
     extract::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use room::{Command, Report};
 use serde::Deserialize;
@@ -59,6 +60,9 @@ struct Event {
 struct Service {
     start: Instant,
     origin: String,
+    access: access::Access,
+    clients: Arc<tokio::sync::Semaphore>,
+    transfers: Arc<tokio::sync::Semaphore>,
     sessions: media::Sessions,
     events: mpsc::SyncSender<Event>,
     state: watch::Receiver<String>,
@@ -152,15 +156,19 @@ fn coordinate(
 }
 
 async fn upgrade(
-    headers: HeaderMap,
+    Extension(identity): Extension<access::Session>,
     ws: WebSocketUpgrade,
     State(service): State<Service>,
 ) -> Response {
-    if headers.get("origin").and_then(|v| v.to_str().ok()) != Some(service.origin.as_str()) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    ws.max_message_size(4096)
-        .on_upgrade(move |socket| session(socket, service))
+    let Ok(slot) = service.clients.clone().try_acquire_owned() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    ws.max_frame_size(4096)
+        .max_message_size(4096)
+        .on_upgrade(move |socket| async move {
+            let _slot = slot;
+            session(socket, service, identity).await
+        })
 }
 
 async fn send(socket: &mut WebSocket, data: String) -> bool {
@@ -174,19 +182,24 @@ async fn send(socket: &mut WebSocket, data: String) -> bool {
     )
 }
 
-async fn session(mut socket: WebSocket, mut service: Service) {
+async fn session(mut socket: WebSocket, mut service: Service, identity: access::Session) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let viewer = NEXT.fetch_add(1, Ordering::Relaxed);
     let bytes = Arc::new(AtomicU64::new(0));
-    let hello = json!({"type":"hello","viewer":viewer});
+    let mut recheck = tokio::time::interval(Duration::from_secs(1));
+    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let hello = json!({"type":"hello","viewer":viewer,"private":service.access.private()});
     if !send(&mut socket, hello.to_string()).await {
         return;
     }
     service.state.mark_changed();
     loop {
         tokio::select! {
+            _ = recheck.tick(), if service.access.private() => {
+                if !service.access.active(identity).await {break;}
+            }
             changed = service.state.changed() => {
-                if changed.is_err() { break; }
+                if changed.is_err() || !service.access.active(identity).await { break; }
                 let state = service.state.borrow_and_update().clone();
                 if !send(&mut socket,state).await { break; }
             }
@@ -197,8 +210,9 @@ async fn session(mut socket: WebSocket, mut service: Service) {
                     continue;
                 };
                 let Ok(input) = serde_json::from_str::<Input>(&data) else { continue };
+                if !service.access.active(identity).await {break;}
                 if let Input::Policy{id,request,entry} = input {
-                    let url=service.sessions.select(viewer,entry,&id,bytes.clone());
+                    let url=service.sessions.select(viewer,identity,entry,&id,bytes.clone());
                     let policy=json!({"type":"policy","request":request,"id":id,"url":url});
                     if !send(&mut socket,policy.to_string()).await {break;}
                     continue;
@@ -213,6 +227,7 @@ async fn session(mut socket: WebSocket, mut service: Service) {
                 if service.events.try_send(Event{viewer,input,reply:Some(tx)}).is_err() { break; }
                 let Ok(ok) = rx.await else { break };
                 if op.is_some() || !ok {
+                    if !service.access.active(identity).await {break;}
                     // Publish the authoritative result before unlocking this action.
                     let state = service.state.borrow_and_update().clone();
                     if !send(&mut socket,state).await { break; }
@@ -232,18 +247,92 @@ async fn session(mut socket: WebSocket, mut service: Service) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let port = std::env::var("WATCH_PORT")
-        .unwrap_or_else(|_| "3781".into())
-        .parse::<u16>()?;
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-    let origin = format!("http://{}", listener.local_addr()?);
-    let library = ingest::Library::open(
-        std::env::var_os("WATCH_LIBRARY").map(Into::into),
-        std::env::var("WATCH_YOUTUBE_PROXY").ok(),
-    )?;
-    fs::create_dir_all(".watch-party")?;
-    let lock = fs::File::create(".watch-party/room.lock")?;
-    lock.try_lock()?;
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let demo = args == ["demo"];
+    let configured = std::env::var("WATCH_ORIGIN").ok();
+    if demo && configured.is_some() {
+        return Err("Unset WATCH_ORIGIN to run an isolated demo".into());
+    }
+    let private_origin = if demo {
+        None
+    } else {
+        Some(access::origin(configured.as_deref().ok_or(
+            "Set WATCH_ORIGIN to your HTTPS origin or run watch-party demo on loopback",
+        )?)?)
+    };
+    let admin = !demo && !args.is_empty();
+    // Revocation must work even when a configured media mount is offline.
+    let library = if admin {
+        ingest::Library::default()
+    } else {
+        ingest::Library::open(
+            std::env::var_os("WATCH_LIBRARY").map(Into::into),
+            std::env::var("WATCH_YOUTUBE_PROXY").ok(),
+        )?
+    };
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(".watch-party")?;
+    if fs::symlink_metadata(".watch-party")?
+        .file_type()
+        .is_symlink()
+    {
+        return Err("State directory cannot be a symlink".into());
+    }
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(".watch-party/room.lock")?;
+    let private_db = std::path::Path::new(access::DATABASE);
+    if !admin || !private_db.try_exists()? {
+        lock.try_lock()?;
+    }
+    if !demo
+        && !private_db.try_exists()?
+        && std::path::Path::new(".watch-party/room.sqlite").try_exists()?
+    {
+        return Err("Use a fresh directory for private sharing, not an existing demo room".into());
+    }
+    if demo && private_db.try_exists()? {
+        return Err("Private state cannot run in demo mode. Use a separate directory.".into());
+    }
+    fs::set_permissions(".watch-party", fs::Permissions::from_mode(0o700))?;
+    let database = private_origin.as_deref().map(access::open).transpose()?;
+    if admin {
+        return access::admin(database.unwrap(), private_origin.as_deref().unwrap(), &args);
+    }
+    enum Listener {
+        Local(tokio::net::TcpListener),
+        Private(tokio::net::UnixListener),
+    }
+    let (origin, listener) = if let Some(origin) = private_origin {
+        let path = std::path::PathBuf::from(
+            std::env::var_os("WATCH_SOCKET").unwrap_or_else(|| ".watch-party/http.sock".into()),
+        );
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_socket()) {
+            match tokio::net::UnixStream::connect(&path).await {
+                Ok(_) => return Err("Private socket already in use".into()),
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    fs::remove_file(&path)?
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let socket = tokio::net::UnixListener::bind(&path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
+        (origin, Listener::Private(socket))
+    } else {
+        let port = std::env::var("WATCH_PORT")
+            .unwrap_or_else(|_| "3781".into())
+            .parse::<u16>()?;
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        (origin, Listener::Local(listener))
+    };
+    ingest::configure_workers(!demo, !library.files.is_empty() || library.proxy.is_some())?;
     ingest::init()?;
     let mut store = Store::open(rusqlite::Connection::open(".watch-party/room.sqlite")?)?;
     store.room.catalog.library = library;
@@ -253,7 +342,17 @@ async fn main() -> Result<()> {
     let start = Instant::now();
     let media = sessions.clone();
     let writer = tokio::task::spawn_blocking(move || coordinate(store, start, rx, states, media));
-    let app = Router::new()
+    let service = Service {
+        access: access::Access::new(database),
+        origin: origin.clone(),
+        sessions,
+        start,
+        events,
+        state,
+        clients: Arc::new(tokio::sync::Semaphore::new(32)),
+        transfers: Arc::new(tokio::sync::Semaphore::new(24)),
+    };
+    let mut app = Router::new()
         .route("/", get(ui::page))
         .route(
             "/scripts/{name}",
@@ -281,16 +380,49 @@ async fn main() -> Result<()> {
         )
         .route("/room", get(upgrade))
         .route("/hls/{viewer}/{version}/{*path}", get(media::serve))
-        .with_state(Service {
-            origin: origin.clone(),
-            sessions,
-            start,
-            events,
-            state,
-        });
+        .route("/session", get(|| async { StatusCode::NO_CONTENT }));
+    if service.access.private() {
+        app = app
+            .route("/invite", get(ui::invite))
+            .route(
+                "/invite.css",
+                get(|| async {
+                    (
+                        [("content-type", "text/css")],
+                        include_str!("../web/invite.css"),
+                    )
+                }),
+            )
+            .route(
+                "/invite.js",
+                get(|| async {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!(concat!(env!("OUT_DIR"), "/invite.js")),
+                    )
+                }),
+            )
+            .route(
+                "/session",
+                post(access::exchange).layer(axum::extract::DefaultBodyLimit::max(512)),
+            )
+            .route("/logout", post(access::logout));
+    }
+    let app = app
+        .layer(axum::middleware::from_fn_with_state(
+            service.clone(),
+            access::guard,
+        ))
+        .with_state(service);
     println!("Watch Party: {origin}");
+    let serve = async move {
+        match listener {
+            Listener::Local(tcp) => axum::serve(tcp, app).await,
+            Listener::Private(unix) => axum::serve(unix, app).await,
+        }
+    };
     tokio::select! {
-        result = axum::serve(listener,app).into_future() => result?,
+        result = serve => result?,
         result = writer => result??,
     }
     Ok(())

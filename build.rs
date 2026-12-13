@@ -107,6 +107,18 @@ fn main() {
         fixture(dir);
         fs::write(stamp, recipe).unwrap();
     }
+    let invite = Command::new("bun")
+        .args([
+            "build",
+            "web/invite.ts",
+            "--minify",
+            "--no-install",
+            "--outfile",
+        ])
+        .arg(dir.join("invite.js"))
+        .status()
+        .expect("bun");
+    assert!(invite.success(), "invitation build failed");
     let scripts = dir.join("scripts");
     if scripts.exists() {
         fs::remove_dir_all(&scripts).unwrap();

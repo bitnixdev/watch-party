@@ -1,5 +1,5 @@
 {
-  description = "Watch Party service and development environment";
+  description = "Watch Party service, NixOS module and development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -31,5 +31,6 @@
     overlays.default = final: _: {
       watch-party = self.packages.${final.stdenv.hostPlatform.system}.default;
     };
+    nixosModules.default = import ./nix/watch-party.nix self;
   };
 }

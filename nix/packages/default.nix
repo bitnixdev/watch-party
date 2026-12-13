@@ -8,6 +8,8 @@
   ffmpeg,
   yt-dlp,
   makeWrapper,
+  stdenv,
+  bubblewrap,
   lib,
   dejavu_fonts,
 }: let
@@ -30,6 +32,10 @@ in
       mkdir -p node_modules/hls.js
       tar xzf ${hls} -C node_modules/hls.js --strip-components=1
     '';
+    env = lib.optionalAttrs stdenv.hostPlatform.isLinux {
+      WATCH_BWRAP = "${bubblewrap}/bin/bwrap";
+      WATCH_WORKER_PATH = lib.makeBinPath [ffmpeg yt-dlp];
+    };
     nativeBuildInputs = [bun ffmpeg pkg-config makeWrapper];
     postInstall = ''
       wrapProgram "$out/bin/watch-party" --prefix PATH : ${lib.makeBinPath [ffmpeg yt-dlp]}

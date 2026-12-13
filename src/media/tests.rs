@@ -7,10 +7,24 @@ fn ladder_only_advertises_complete_allowed_tracks() {
     assert_eq!(POLICIES.len(), 8);
     for (i, policy) in POLICIES.iter().enumerate() {
         let version = i as u64 + 1;
-        let path = sessions.select(1, None, &policy.id, bytes.clone()).unwrap();
+        let path = sessions
+            .select(
+                1,
+                crate::access::Session(0),
+                None,
+                &policy.id,
+                bytes.clone(),
+            )
+            .unwrap();
         assert_eq!(
             Some(path),
-            sessions.select(1, None, &policy.id, bytes.clone())
+            sessions.select(
+                1,
+                crate::access::Session(0),
+                None,
+                &policy.id,
+                bytes.clone()
+            )
         );
         let s = sessions.lookup(1, version).unwrap();
         assert!(sessions.lookup(1, version - 1).is_none());
@@ -39,7 +53,11 @@ fn ladder_only_advertises_complete_allowed_tracks() {
             assert!((duration - 60.).abs() < 0.04);
         }
     }
-    assert!(sessions.select(1, None, "bogus", bytes).is_none());
+    assert!(
+        sessions
+            .select(1, crate::access::Session(0), None, "bogus", bytes)
+            .is_none()
+    );
     sessions.remove(1);
     assert!(sessions.lookup(1, 8).is_none());
 }
@@ -48,8 +66,8 @@ fn ladder_only_advertises_complete_allowed_tracks() {
 async fn ranges_and_meter_are_connection_local() {
     let sessions = Sessions::default();
     let count = Arc::new(AtomicU64::default());
-    sessions.select(1, None, "audio", count.clone());
-    sessions.select(2, None, "720", Arc::default());
+    sessions.select(1, crate::access::Session(0), None, "audio", count.clone());
+    sessions.select(2, crate::access::Session(0), None, "720", Arc::default());
     let s = sessions.lookup(1, 1).unwrap();
     assert!(s.file("720/index.m3u8").is_none());
     assert!(

@@ -43,6 +43,9 @@ struct Header {
     title: &'static str,
     #[el(span, id = "presence")]
     presence: &'static str,
+    #[el(button, id = "logout", hidden = true)]
+    #[default("Sign out")]
+    logout: &'static str,
 }
 
 #[derive(Element)]
@@ -192,6 +195,55 @@ fn button(class: &'static str, label: &'static str) -> Button {
     }
 }
 
+#[derive(Element)]
+#[el(html, doctype, lang = "en")]
+struct Invitation {
+    #[el(head)]
+    head: InviteHead,
+    #[el(body)]
+    #[el(main)]
+    main: Admission,
+}
+
+#[derive(Element)]
+struct InviteHead {
+    #[el(meta, charset = "utf-8")]
+    charset: (),
+    #[el(
+        meta,
+        name = "viewport",
+        content = "width=device-width, initial-scale=1"
+    )]
+    viewport: (),
+    #[el(title)]
+    title: &'static str,
+    #[el(link, rel = "stylesheet", href = "/invite.css")]
+    css: (),
+    #[el(script, type = "module", src = "/invite.js")]
+    script: (),
+}
+
+#[derive(Element)]
+struct Admission {
+    #[el(h1)]
+    title: &'static str,
+    #[el(p, id = "message", role = "status")]
+    message: &'static str,
+    #[el]
+    enter: Button,
+}
+
+pub async fn invite() -> impl IntoResponse {
+    Invitation {
+        head: InviteHead::new("Invitation · Watch Party"),
+        main: Admission {
+            title: "Watch Party",
+            message: "You’re invited to a private room. Choose your data limit inside before any video loads.",
+            enter: button("enter", "Enter room"),
+        },
+    }
+}
+
 pub async fn page() -> impl IntoResponse {
     let gate = Gate {
         prompt: "Join playback",
@@ -227,6 +279,7 @@ pub async fn page() -> impl IntoResponse {
             header: Header {
                 title: "Watch Party",
                 presence: "Connecting…",
+                logout: "Sign out",
             },
             main: Layout { player, queue },
         },

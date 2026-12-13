@@ -41,6 +41,18 @@ const skip = button("#skip");
 const resume = button("#continue");
 const mute = button("#mute");
 const leave = button("#leave");
+const logout = button("#logout");
+let signingOut = false;
+logout.onclick = async () => {
+  signingOut = logout.disabled = true;
+  try {
+    const result = await fetch("/logout",{method:"POST"});
+    if (result.ok || result.status === 401) { location.replace("/"); return; }
+  } catch { /* keep the session visible until the server confirms logout */ }
+  signingOut = logout.disabled = false;
+  notice.textContent = "Could not sign out. Try again.";
+  if (ws.readyState === WebSocket.CLOSED) connect();
+};
 
 let ws: WebSocket;
 let clock = new Clock();
@@ -102,7 +114,7 @@ setInterval(() => {
 function ping() { send({ type: "ping", sent: performance.now() }); }
 
 function connect() {
-  ws = new WebSocket("ws://" + location.host + "/room");
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/room");
   ws.onopen = () => { lastMessage = performance.now(); ping(); };
   ws.onmessage = event => {
     lastMessage = performance.now();
@@ -110,6 +122,7 @@ function connect() {
     switch (msg.type) {
       case "hello":
         viewer = msg.viewer;
+        logout.hidden = !msg.private;
         sentBytes = 0;
         if (joined) send({ type: "join" });
         for (const intent of pending.values()) transmit(intent);
@@ -138,14 +151,23 @@ function connect() {
         receive(msg);
     }
   };
-  ws.onclose = () => {
+  ws.onclose = async () => {
     state = undefined;
     active = false;
     aligning = true;
     clock = new Clock();
     delivery.reset();
     render();
-    setTimeout(connect, 800);
+    if (signingOut) return;
+    if (location.protocol === "https:") {
+      try {
+        if ((await fetch("/session",{signal:AbortSignal.timeout(4000)})).status === 401) {
+          location.replace("/");
+          return;
+        }
+      } catch { /* transient outage: reconnect with pending operation IDs */ }
+    }
+    if (!signingOut) setTimeout(connect, 800);
   };
 }
 

@@ -1,4 +1,4 @@
-use super::{Asset, Job, Library, Source, Track, source};
+use super::{Asset, Job, Library, Source, Track, sandbox, source};
 use crate::store::Result;
 use sha2::{Digest, Sha256};
 use std::{
@@ -165,7 +165,7 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
             let proxy = library.proxy.as_deref().ok_or("disabled")?;
             // Only a normalized ID reaches the downloader. Require direct HTTPS
             // tracks so no manifest can hand network fetching to a media decoder.
-            let out=run_tool(Command::new("yt-dlp").current_dir(tmp.path())
+            let out=run_tool(sandbox::command("yt-dlp",None,Some(tmp.path()))?
                 .env_remove("NO_PROXY").env_remove("no_proxy")
                 .args(["--ignore-config","--no-plugin-dirs","--no-playlist","--no-cache-dir",
                     "--proxy",proxy,"--socket-timeout","20","--retries","2","--no-simulate",
@@ -173,6 +173,7 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
                     "-f","bv[height<=1080][protocol=https]+ba[protocol=https]/b[height<=1080][protocol=https]",
                     "-o","video.%(ext)s","--"])
                 .arg(format!("https://www.youtube.com/watch?v={id}")),3600)?;
+            sandbox::validate(tmp.path())?;
             let file = fs::read_dir(tmp.path())?
                 .flatten()
                 .find(|entry| entry.file_name().to_string_lossy().starts_with("video."))
@@ -203,7 +204,7 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
         return Err("source version changed".into());
     }
     let output = run_tool(
-        Command::new("ffprobe")
+        sandbox::command("ffprobe", Some(&staged), None)?
             .args([
                 "-v",
                 "error",
@@ -216,7 +217,7 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
                 "-of",
                 "json",
             ])
-            .arg(&staged),
+            .arg(sandbox::input(&staged)),
         60,
     )?;
     let probe: serde_json::Value = serde_json::from_slice(&output)?;
@@ -256,8 +257,9 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
     Ok(())
 }
 
-fn ffmpeg(asset: &Asset) -> Command {
-    let mut cmd = Command::new("ffmpeg");
+fn ffmpeg(asset: &Asset, dir: &Path) -> Result<Command> {
+    let src = original(asset.digest.as_deref().unwrap());
+    let mut cmd = sandbox::command("ffmpeg", Some(&src), Some(dir))?;
     cmd.args([
         "-nostdin",
         "-loglevel",
@@ -274,12 +276,12 @@ fn ffmpeg(asset: &Asset) -> Command {
         FORMATS,
         "-i",
     ])
-    .arg(original(asset.digest.as_deref().unwrap()));
-    cmd
+    .arg(sandbox::input(&src));
+    Ok(cmd)
 }
 
 fn encode(asset: &Asset, dir: &Path, name: &str, w: u32, h: u32, rate: u32) -> Result<()> {
-    let mut cmd = ffmpeg(asset);
+    let mut cmd = ffmpeg(asset, dir)?;
     let audio = name == "audio";
     let mut seconds = asset.duration as f64 / 1000.;
     if audio {
@@ -352,9 +354,10 @@ fn encode(asset: &Asset, dir: &Path, name: &str, w: u32, h: u32, rate: u32) -> R
         "fmp4",
         "-hls_segment_filename",
     ])
-    .arg(dir.join("%d.m4s"))
-    .arg(dir.join("index.m3u8"));
+    .arg(sandbox::output(dir).join("%d.m4s"))
+    .arg(sandbox::output(dir).join("index.m3u8"));
     run_tool(&mut cmd, 7200)?;
+    sandbox::validate(dir)?;
     Ok(())
 }
 
@@ -473,9 +476,10 @@ fn time(ms: u64) -> String {
 }
 
 fn previews(asset: &Asset, dir: &Path) -> Result<()> {
-    let mut cmd = ffmpeg(asset);
-    cmd.args(["-map","0:v:0","-vf","fps=1/5:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=4x4","-q:v","5","-start_number","0"]).arg(dir.join("%d.jpg"));
+    let mut cmd = ffmpeg(asset, dir)?;
+    cmd.args(["-map","0:v:0","-vf","fps=1/5:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=4x4","-q:v","5","-start_number","0"]).arg(sandbox::output(dir).join("%d.jpg"));
     run_tool(&mut cmd, 3600)?;
+    sandbox::validate(dir)?;
     let mut index = File::create(dir.join("index.vtt"))?;
     writeln!(index, "WEBVTT\n")?;
     for i in 0..asset.duration.div_ceil(5000) {

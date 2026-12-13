@@ -4,6 +4,7 @@
   bun,
   ffmpeg,
   yt-dlp,
+  openssl,
   dejavu_fonts,
   pkg-config,
   sqlite,
@@ -16,6 +17,7 @@ mkShell {
     bun
     ffmpeg
     yt-dlp
+    openssl
     pkg-config
     sqlite
   ];

@@ -128,6 +128,7 @@ fn policies(available: &[Track], duration: u64) -> Vec<Policy> {
 
 #[derive(Clone)]
 struct Subscription {
+    owner: crate::access::Session,
     version: u64,
     policy: Policy,
     asset: Option<Arc<Asset>>,
@@ -155,6 +156,7 @@ impl Sessions {
     pub fn select(
         &self,
         viewer: u64,
+        owner: crate::access::Session,
         entry: Option<u64>,
         id: &str,
         bytes: Arc<AtomicU64>,
@@ -186,6 +188,7 @@ impl Sessions {
         sessions.insert(
             viewer,
             Subscription {
+                owner,
                 version,
                 policy,
                 asset,
@@ -210,12 +213,19 @@ impl Sessions {
 }
 
 pub async fn serve(
+    axum::Extension(identity): axum::Extension<crate::access::Session>,
     State(service): State<Service>,
     Path((viewer, version, path)): Path<(u64, u64, String)>,
     headers: HeaderMap,
 ) -> Response {
     let Some(session) = service.sessions.lookup(viewer, version) else {
         return StatusCode::NOT_FOUND.into_response();
+    };
+    if session.owner != identity {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(slot) = service.transfers.clone().try_acquire_owned() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let content = if session.asset.is_some() && path != "master.m3u8" {
         session.disk(&path, &service, viewer).await
@@ -225,7 +235,12 @@ pub async fn serve(
     let Some((data, mime)) = content else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    session.response(data, mime, &headers)
+    session.response(data, mime, &headers).map(|body| {
+        Body::new(body.map_frame(move |frame| {
+            let _ = &slot;
+            frame
+        }))
+    })
 }
 
 impl Subscription {

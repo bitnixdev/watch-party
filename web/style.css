@@ -15,7 +15,10 @@ body {
 [hidden] { display: none !important; }
 header, .row, li { display: flex; align-items: center; gap: 10px; }
 header, .row { justify-content: space-between; }
-header { padding: 24px 0; border-bottom: 1px solid var(--line); margin-bottom: 36px; }
+#logout { background:transparent; color:var(--muted); }
+#logout:hover { color:var(--ink); }
+#presence { margin-left:auto; }
+header { flex-wrap:wrap; padding: 24px 0; border-bottom: 1px solid var(--line); margin-bottom: 36px; }
 h1, h2 { font-size: 21px; line-height: 1.2; font-weight: 650; letter-spacing: -.03em; margin: 0; }
 h1::before { content: ""; display: inline-block; width: 13px; height: 16px; border-inline: 5px solid var(--accent); margin-right: 10px; transform: skew(-14deg); }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: clamp(24px, 4vw, 56px); }
@@ -73,6 +76,7 @@ body button.add { width: 100%; background: transparent; border: 1px solid #52616
   li button { min-width: 44px; }
 }
 @media (max-width: 650px) {
+  header:has(#logout:not([hidden])) #presence { order:3; flex-basis:100%; }
   #settings #limit { display: block; }
   #settings select { margin: 4px 0 8px; width: 100%; }
   #estimate { text-wrap: balance; }
