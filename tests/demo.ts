@@ -99,6 +99,8 @@ try {
   });
   const before = await position(b);
   await b.waitForFunction(t=>document.querySelector("video")!.currentTime>t+3.2,before);
+  // A stale HAVE_CURRENT_DATA alone doesn't mean playback stopped.
+  assert(await a.isHidden("#loading"));
   assert(!(await b.innerText("#status")).includes("Waiting"));
   assert.equal(await a.textContent("#playback-toast"), "");
   await b.click(".play");
@@ -153,13 +155,30 @@ try {
     assert(await position(page) < 3);
     assert(await page.isHidden("#loading"));
   }));
-  // A playlist restart must replace a stuck decoder even with a moving clock.
+  // Freeze the local clock, then resume with a stale seeking flag.
+  const freeze = () => a.evaluate(() => {
+    const video = document.querySelector("video")!;
+    Object.defineProperty(video, "currentTime", {configurable:true,writable:true,value:video.currentTime});
+  });
   const oldSource = await a.evaluate(() => {
     const video = document.querySelector("video")!;
     Object.defineProperty(video, "seeking", {configurable:true,value:true});
-    video.addEventListener("emptied", () => Reflect.deleteProperty(video, "seeking"), {once:true});
+    video.addEventListener("emptied", () => {
+      Reflect.deleteProperty(video, "seeking");
+      Reflect.deleteProperty(video, "currentTime");
+    }, {once:true});
     return video.src;
   });
+  await freeze();
+  await Bun.sleep(1000);
+  assert(await a.isHidden("#loading"));
+  await a.waitForSelector("#loading:visible");
+  await a.evaluate(() => Reflect.deleteProperty(document.querySelector("video")!, "currentTime"));
+  await a.waitForSelector("#loading",{state:"hidden"});
+  await a.waitForFunction(t => document.querySelector("video")!.currentTime > t + 2.3, await position(a));
+  assert(await a.isHidden("#loading"));
+  // A subsequent real stall still needs feedback and restart recovery.
+  await freeze();
   await a.waitForSelector("#loading:visible");
   await a.click("#toggle-queue");
   await a.click('#queue [title="Restart"]');

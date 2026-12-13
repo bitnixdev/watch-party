@@ -366,6 +366,7 @@ const meter = el<HTMLProgressElement>("#loading progress");
 let request = 0;
 let waiting: {
   position:number; since:number; request:number; poll:number;
+  mediaTime:number; advancedAt:number;
   job?: [string,number|null] | null;
 } | undefined;
 
@@ -385,13 +386,26 @@ function feedback(position:number, seeking:boolean, running:boolean) {
     return;
   }
   const now = performance.now();
+  const mediaTime = video.currentTime;
   if (!waiting) {
-    waiting = {position:Math.round(position), since:now, request:++request, poll:0};
-    const label = jumping || (aligning && position > 0) ? "Seeking to " : "Loading at ";
-    el("#loading strong").textContent = label + stamp(position);
+    waiting = {position:Math.round(position), since:now, request:++request, poll:0,
+      mediaTime, advancedAt:-Infinity};
   }
+  // Native HLS can keep reporting a seek or low readiness during playback.
+  // One clock jump may just be the seek itself; require two nearby advances.
+  if (!running || seeking || video.paused || mediaTime < waiting.mediaTime) {
+    waiting.advancedAt = -Infinity;
+  } else if (mediaTime > waiting.mediaTime) {
+    if (now - waiting.advancedAt < 500) return clearWaiting();
+    waiting.advancedAt = now;
+  }
+  waiting.mediaTime = mediaTime;
   const elapsed = now - waiting.since;
-  if (elapsed < 200) return; // No flash for a buffered seek.
+  if (elapsed < 2000) return; // Keep short waits and pause corrections invisible.
+  if (loading.hidden) {
+    const label = jumping || (aligning && waiting.position > 0) ? "Seeking to " : "Loading at ";
+    el("#loading strong").textContent = label + stamp(waiting.position);
+  }
   loading.hidden = false;
   if (!seeking && now >= waiting.poll) {
     send({type:"seek_status",request:waiting.request,position:waiting.position});

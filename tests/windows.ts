@@ -15,13 +15,13 @@ try {
     "-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","180","-c:v","libx264","-threads","4",
     "-preset","ultrafast","-g","60","-c:a","aac",video],{stderr:"inherit"});
   assert.equal(await generate.exited,0);
-  // Slow only the cold video window at 1:35. Exercise real FFmpeg progress,
-  // not a synthetic spinner or a mocked WebSocket response.
+  // Keep the cold video window at 1:35 pending past the two-second overlay delay.
+  // Exercise real FFmpeg progress, not a mocked WebSocket response.
   const ffmpeg = Bun.which("ffmpeg")!;
   await writeFile(join(dir,"ffmpeg"),`#!/usr/bin/env bun
 const args = process.argv.slice(2);
 if (args.includes("-ss") && args[args.indexOf("-ss")+1]==="92" && args.includes("-c:v"))
-  args.splice(args.indexOf("-i"),0,"-readrate","1.6");
+  args.splice(args.indexOf("-i"),0,"-readrate","0.8");
 process.exit(Bun.spawnSync([${JSON.stringify(ffmpeg)},...args],{stdout:"inherit",stderr:"inherit"}).exitCode);
 `,{mode:0o755});
   process.env.PATH = dir+":"+process.env.PATH;
