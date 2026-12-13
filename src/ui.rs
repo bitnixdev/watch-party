@@ -82,13 +82,6 @@ impl Collection {
 
 fn details(asset: &crate::ingest::Asset) -> String {
     let mut parts = Vec::new();
-    if asset.duration > 0 {
-        parts.push(format!(
-            "{}:{:02}",
-            asset.duration / 60000,
-            asset.duration / 1000 % 60
-        ));
-    }
     let stage = asset.stage();
     let ready = stage == "Ready";
     parts.push(match (&asset.error, asset.progress()) {
@@ -125,13 +118,19 @@ pub fn queue(room: &Room) -> String {
             let entry = asset(room, id);
             let title = entry.map_or_else(|| format!("Test clip {id}"), |a| a.title.clone());
             let current = room.state.entry == Some(id);
-            let mut hint = if current {
-                String::from("Current · ")
-            } else {
-                String::new()
-            };
-            hint.push_str(&entry.map_or_else(|| "1:00".to_string(), details));
+            let duration = entry.map_or_else(
+                || "1:00".into(),
+                |a| {
+                    if a.duration == 0 {
+                        "—".into()
+                    } else {
+                        format!("{}:{:02}", a.duration / 60000, a.duration / 1000 % 60)
+                    }
+                },
+            );
+            let hint = entry.map(details);
             let control = |label: &'static str,
+                           path: &'static str,
                            action: &'static str,
                            disabled: bool,
                            before: Option<&u64>| {
@@ -143,11 +142,12 @@ pub fn queue(room: &Room) -> String {
                 el::button(
                     (
                         custom("aria-label", format!("{label} {name}")),
+                        custom("title", label),
                         custom("data-action", action),
                         custom("data-unavailable", disabled.to_string()),
                         custom("data-before", before.map(u64::to_string)),
                     ),
-                    label,
+                    icon(path),
                 )
             };
             el::li(
@@ -157,19 +157,57 @@ pub fn queue(room: &Room) -> String {
                     custom("aria-current", current.then_some("true")),
                 ),
                 (
-                    el::span((), (title.clone(), el::small((), hint))),
-                    entry
-                        .is_some_and(|a| a.error.is_some())
-                        .then(|| control("Retry", "retry", false, None)),
                     control(
                         if current { "Restart" } else { "Play" },
+                        if current {
+                            "M3 4V10H9M3 10A9 9 0 1 1 5 18"
+                        } else {
+                            "M6 4L19 12L6 20Z"
+                        },
                         "play_entry",
                         false,
                         None,
                     ),
-                    control("Up", "move", i == 0, i.checked_sub(1).map(|j| &ids[j])),
-                    control("Down", "move", i + 1 == ids.len(), ids.get(i + 2)),
-                    control("Remove", "remove", false, None),
+                    el::span(custom("title", title.clone()), title.clone()),
+                    el::small(custom("title", hint.clone()), duration),
+                    control(
+                        "Up",
+                        "M6 15L12 9L18 15",
+                        "move",
+                        i == 0,
+                        i.checked_sub(1).map(|j| &ids[j]),
+                    ),
+                    control(
+                        "Down",
+                        "M6 9L12 15L18 9",
+                        "move",
+                        i + 1 == ids.len(),
+                        ids.get(i + 2),
+                    ),
+                    control(
+                        "Remove",
+                        "M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17",
+                        "remove",
+                        false,
+                        None,
+                    ),
+                    entry.filter(|a| a.stage() != "Ready").map(|a| {
+                        el::div(
+                            (),
+                            (
+                                hint,
+                                a.error.is_some().then(|| {
+                                    el::button(
+                                        (
+                                            custom("aria-label", format!("Retry {title}")),
+                                            custom("data-action", "retry"),
+                                        ),
+                                        "Retry",
+                                    )
+                                }),
+                            ),
+                        )
+                    }),
                 ),
             )
         })
@@ -240,6 +278,14 @@ fn icon(path: &'static str) -> Icon {
 }
 
 #[derive(Element)]
+struct KeepInk {
+    #[el(input, id = "keep", type = "checkbox", role = "switch")]
+    switch: (),
+    #[el(span)]
+    label: &'static str,
+}
+
+#[derive(Element)]
 struct Tools {
     #[el(
         button,
@@ -258,14 +304,8 @@ struct Tools {
         hidden = true
     )]
     color: (),
-    #[el(
-        button,
-        id = "keep",
-        title = "Keep ink",
-        bluth::attr::custom("aria-pressed", "false"),
-        hidden = true
-    )]
-    keep: &'static str,
+    #[el(label, id = "keep-label", hidden = true)]
+    keep: KeepInk,
     #[el(button, id = "clear-mine", hidden = true)]
     mine: &'static str,
     #[el(button, id = "clear", hidden = true)]
@@ -643,7 +683,10 @@ pub async fn page() -> impl IntoResponse {
                 tools: Tools {
                     draw: icon("M4 16L16 4Q18 2 20 4T20 8L8 20L3 21ZM14 6L18 10"),
                     color: (),
-                    keep: "Keep ink",
+                    keep: KeepInk {
+                        switch: (),
+                        label: "Keep ink",
+                    },
                     mine: "Clear mine",
                     clear: "Clear all",
                     queue: icon("M3 5H21M3 12H11M3 19H11M16 10L22 15L16 20Z"),

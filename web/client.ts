@@ -659,8 +659,8 @@ function render() {
   for (const b of document.querySelectorAll<HTMLButtonElement>("#queue button")) {
     if (b.dataset.action === "play_entry") {
       const label = !active ? "Select" : b.closest("li")!.ariaCurrent ? "Restart" : "Play";
-      if (b.textContent !== label) {
-        b.textContent = label;
+      if (b.title !== label) {
+        b.title = label;
         b.setAttribute("aria-label",label+" "+b.closest("li")!.querySelector("span")!.firstChild!.textContent);
       }
     }
@@ -670,8 +670,7 @@ function render() {
     status.textContent = "Connecting…";
     return;
   }
-  const mode = (joined ? playing : room.playing) ? "Playing" : "Paused";
-  status.textContent = !room.entry ? "Playlist empty" : (room.current?.title ?? "Test clip " + room.entry) + " · " + (preparing ? current()?.stage : mode);
+  status.textContent = !room.entry ? "Playlist empty" : (room.current?.title ?? "Test clip " + room.entry) + (preparing ? " · " + current()?.stage : "");
 }
 
 for (const event of ["waiting","canplay","seeked","playing","pause","ended","loadedmetadata"]) {

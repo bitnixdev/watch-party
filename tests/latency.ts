@@ -83,7 +83,8 @@ try {
   assert(dropped);
   assert.equal(operations.length,4);
   assert.equal(operations[2],operations[3]);
-  assert.match(await page.innerText("#status"), /Test clip 2 · Paused/);
+  assert.equal(await page.innerText("#status"), "Test clip 2");
+  assert.equal(await page.getAttribute(".play","aria-pressed"),"false");
   assert.equal(await page.innerText("time"), "0:00 / 1:00");
   assert.equal(await page.innerText("#notice"),"");
   await page.click(".play");
@@ -104,7 +105,7 @@ try {
   assert.equal(await page.getAttribute(".play","aria-pressed"),"false");
   await page.waitForSelector("#skip:enabled");
   assert.equal(operations.length,8);
-  assert.match(await page.innerText("#status"),/Paused/);
+  assert.equal(await page.innerText("#status"),"Test clip 2");
   console.log("500 ms RTT: duplicate clicks, lost acknowledgment and reconnect passed");
 } finally {
   await browser.close();

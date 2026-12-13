@@ -70,12 +70,12 @@ console.log("A <video> & title");
   await enqueue("https://youtu.be/abcdefgh-_0?t=10");
   assert.equal(await p.inputValue("#url"),"");
   await enqueue("https://www.youtube.com/watch?v=abcdefgh-_0&list=ignored");
-  await p.waitForFunction(()=>document.querySelectorAll("li.asset").length===2 &&
-    Array.from(document.querySelectorAll("li.asset")).every(e=>e.textContent!.includes("Ready")));
+  await p.waitForFunction(()=>document.querySelectorAll('li.asset small[title*="Ready"]').length===2);
   assert((await p.innerText("#queue")).includes("A <video> & title"));
   assert.equal(await p.locator("#queue video").count(),0);
-  await p.locator("li.asset button:last-child").first().click();
-  await p.locator("li.asset button:last-child").first().click();
+  const remove = p.locator('li.asset [data-action="remove"]').first();
+  await remove.click();
+  await remove.click();
   await p.waitForSelector("li.asset",{state:"detached"});
   proc.kill();
   await proc.exited;
@@ -84,7 +84,7 @@ console.log("A <video> & title");
   const lookups = await readFile(calls+".metadata","utf8");
   await enqueue("https://youtube.com/shorts/abcdefgh-_0");
   assert.equal(await readFile(calls+".metadata","utf8"),lookups);
-  await p.waitForSelector("li.asset:has-text('Ready')");
+  await p.waitForSelector('li.asset small[title*="Ready"]');
   const args=JSON.parse((await readFile(calls,"utf8")).trim());
   assert.equal(args.at(-1),"https://www.youtube.com/watch?v=abcdefgh-_0");
   assert(args.includes("--proxy"));
@@ -98,16 +98,14 @@ console.log("A <video> & title");
   proc.kill();
   await proc.exited;
   proc=await launch();
-  await p.waitForFunction(()=>document.querySelectorAll("li.asset").length===2 &&
-    Array.from(document.querySelectorAll("li.asset")).every(e=>e.textContent!.includes("Ready")));
+  await p.waitForFunction(()=>document.querySelectorAll('li.asset small[title*="Ready"]').length===2);
   assert.equal((await readFile(calls,"utf8")).trim().split("\n").length,3);
   await enqueue("https://twitter.com/demo/status/123456789?s=20");
   await enqueue("https://x.com/demo/status/123456789");
   await enqueue("https://www.tiktok.com/@creator/video/7232398765123456789?tracking=drop");
   await enqueue("https://vm.tiktok.com/ZTest123/");
   await enqueue("https://www.facebook.com/reel/123456789/");
-  await p.waitForFunction(()=>document.querySelectorAll("li.asset").length===7 &&
-    Array.from(document.querySelectorAll("li.asset")).every(e=>e.textContent!.includes("Ready")));
+  await p.waitForFunction(()=>document.querySelectorAll('li.asset small[title*="Ready"]').length===7);
   const downloads:string[][]=(await readFile(calls,"utf8")).trim().split("\n").slice(3).map(line=>JSON.parse(line));
   assert.deepEqual(downloads.map(argv=>argv.at(-1)).sort(), [
     "https://x.com/i/status/123456789",

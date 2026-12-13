@@ -74,7 +74,7 @@ time { font-size: 13px; white-space: nowrap; }
 .bar :is(.play,#skip) svg { fill: currentColor; stroke-width: 1.4; }
 .bar button.play { border-radius: 50%; color: #0b1813; background: var(--accent); }
 .bar button.play:hover:not(:disabled) { background: #b5ffe2; }
-.bar :is(#draw, #keep)[aria-pressed=true], .bar [aria-expanded=true], .bar:has(+ :popover-open) #more {
+.bar #draw[aria-pressed=true], .bar [aria-expanded=true], .bar:has(+ :popover-open) #more {
   color: var(--accent); background: #1b3831;
 }
 #volume { width: clamp(64px,7vw,112px); margin: 0 12px 0 0; cursor: pointer; }
@@ -88,6 +88,12 @@ time { font-size: 13px; white-space: nowrap; }
 #limit label { position: absolute; clip-path: inset(50%); }
 #quality { min-height: 32px; max-width: 200px; font-size: 14px; padding: 5px 8px; background: #19242c; }
 .watching #quality { width: 100px; }
+#keep-label { display: flex; align-items: center; gap: 6px; height: var(--size); cursor: pointer; color: var(--ink); white-space: nowrap; }
+#keep {
+  appearance: none; margin: 0; width: 32px; height: 18px; border: 0; border-radius: 12px; cursor: pointer;
+  background: radial-gradient(circle at 9px center, white 6px, transparent 7px) #64737c;
+}
+#keep:checked { background: radial-gradient(circle at 23px center, #10241e 6px, transparent 7px) var(--accent); }
 #ink-color { width: var(--size); padding: 5px; cursor: pointer; }
 #ink-color::-webkit-color-swatch { border: none; border-radius: 50%; }
 #settings {
@@ -117,9 +123,20 @@ li button[data-action="play_entry"] { color: var(--accent); font-weight: 650; }
 ol { margin: 16px 0; padding: 0; }
 li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; border-top: 1px solid var(--line); padding: 15px 0; }
 li span { margin-right: auto; font-weight: 550; overflow-wrap: anywhere; }
-li.asset { flex-wrap: wrap; }
-li.asset span { flex-basis: 100%; }
-li.asset small { margin-top: 4px; font-weight: normal; }
+#queue li {
+  --cell: 34px; display: grid; grid-template-columns: var(--cell) minmax(0,1fr) auto repeat(3,var(--cell));
+  gap: 0; padding: 6px 0; font-size: 14px;
+}
+#queue span { margin: 0 6px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#queue small { text-align: right; min-width: 6ch; font-size: 13px; font-variant-numeric: tabular-nums; padding-right: 6px; }
+#queue li > button { display: grid; place-items: center; padding: 0; min-width: 0; min-height: 38px; }
+#queue svg { width: 18px; height: 18px; }
+#queue [title="Play"] svg { fill: currentColor; }
+#queue [title="Select"] svg { display: none; }
+#queue [title="Select"]::before { content: "✓"; font-size: 18px; }
+#queue [data-action="remove"]:hover { color: #ffaca9; }
+#queue li > div { grid-column: 2 / -1; margin-left: 6px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+#queue li > div button { color: var(--accent); }
 li[aria-current] span, li[aria-current] small { color: var(--accent); }
 li button { background: transparent; font-size: 14px; padding: 8px; }
 body button.add { width: 100%; color: var(--ink); background: transparent; border: 1px solid #52616b; }
@@ -182,12 +199,20 @@ body:has(#picker[open]) { overflow: hidden; }
 @media (max-width: 540px) {
   footer { --size: 40px; --edge: 6px; }
   time { font-size: 11px; }
-  .bar button { font-size: 12px; padding-inline: 5px; }
+  .bar button, #keep-label { font-size: 12px; padding-inline: 3px; }
   #quality { max-width: 144px; padding-inline: 4px; font-size: 13px; }
   .watching #quality { width: clamp(74px, 22vw, 98px); }
 }
+@media (max-width: 420px) {
+  #clear, #clear-mine { width: 46px; line-height: 1.1; }
+}
+@media (forced-colors: active) {
+  #keep { appearance: auto; }
+}
 @media (max-width: 380px) {
   footer { --size: 36px; }
+  #queue li { --cell: 31px; }
+  #keep-label { gap: 3px; padding: 0; }
   .bar:has(#draw[aria-pressed=true]) #mute { display: none; }
 }
 @media (max-height: 500px) {

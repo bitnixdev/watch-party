@@ -12,7 +12,7 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
   const canvas = document.querySelector<HTMLCanvasElement>("#ink")!;
   const ctx = canvas.getContext("2d")!;
   const draw = document.querySelector<HTMLButtonElement>("#draw")!;
-  const keep = document.querySelector<HTMLButtonElement>("#keep")!;
+  const keep = document.querySelector<HTMLInputElement>("#keep")!;
   const clear = document.querySelector<HTMLButtonElement>("#clear")!;
   const mine = document.querySelector<HTMLButtonElement>("#clear-mine")!;
   const picker = document.querySelector<HTMLInputElement>("#ink-color")!;
@@ -36,12 +36,11 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
 
   function enable(on: boolean) {
     draw.ariaPressed = String(on);
-    picker.hidden = mine.hidden = keep.hidden = clear.hidden = !on;
+    picker.hidden = mine.hidden = keep.parentElement!.hidden = clear.hidden = !on;
     canvas.classList.toggle("drawing", on);
     last = undefined;
   }
   draw.onclick = () => enable(draw.ariaPressed !== "true");
-  keep.onclick = () => { keep.ariaPressed = String(keep.ariaPressed !== "true"); };
   clear.onclick = () => send({type:"ink", entry, mark:"clear"});
 
   function schedule() {
@@ -166,7 +165,7 @@ export function drawing(video: HTMLVideoElement, send: (data: object) => void) {
     let mark: Mark = {cursor:point};
     if (last) {
       const line: Line = [...last, ...point];
-      mark = keep.ariaPressed === "true" ? {keep:line} : {fade:line};
+      mark = keep.checked ? {keep:line} : {fade:line};
       // Local preview while the authoritative echo crosses the network.
       fading.push({viewer, color:rgb, line, until:now+600});
       schedule();

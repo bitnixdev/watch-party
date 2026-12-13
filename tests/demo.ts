@@ -6,7 +6,8 @@ import { launch, cleanup, url } from "./server";
 async function at(page: Page, entry: number, playing: boolean) {
   await page.waitForFunction(({entry, playing}) => {
     const video = document.querySelector("video")!;
-    return document.querySelector("#status")!.textContent!.startsWith("Test clip " + entry + " · " + (playing ? "Playing" : "Paused"))
+    return document.querySelector("#status")!.textContent! === "Test clip " + entry
+      && document.querySelector(".play")!.ariaPressed === String(playing)
       && !video.seeking && video.paused !== playing && video.readyState >= 3;
   }, {entry,playing});
 }

@@ -53,9 +53,9 @@ try {
   await add("Motion");
   await page.waitForFunction(()=>document.querySelectorAll("li.asset").length===2);
   await page.click("#skip");
-  await page.waitForFunction(()=>Array.from(document.querySelectorAll("li.asset")).every(li=>li.textContent!.includes("Ready")));
+  await page.waitForFunction(()=>document.querySelectorAll('li.asset small[title*="Ready"]').length===2);
   assert(requests.some(r=>r.endsWith("/master.m3u8")));
-  assert.match(await page.innerText("#queue"),/144p, 180p/);
+  await page.waitForSelector('li.asset small[title*="144p, 180p"]');
   assert.equal((await readdir(join(managed,"sources"))).length,1);
   const artifacts=join(managed,"artifacts");
   const digests=await readdir(artifacts);
@@ -91,13 +91,13 @@ try {
   await page.click("#recent");
   const recent = page.getByRole("dialog",{name:"Recently removed"});
   await recent.getByRole("button",{name:"Restore Motion"}).first().click();
-  await page.waitForSelector("li.asset:has-text('Ready')");
+  await page.waitForSelector('li.asset small[title*="Ready"]');
   assert.equal(await page.inputValue("#url"),"https://youtu.be/abcdefgh-_0");
   assert.equal((await stat(join(folder,init[0]))).mtimeMs,originalTime);
   assert((await stat(file)).isFile());
   await generate(7);
   await add("Motion");
-  await page.waitForSelector("li.asset:has-text('0:07'):has-text('Ready')");
+  await page.waitForSelector('li.asset small[title*="Ready"]:has-text("0:07")');
   assert.equal((await readdir(artifacts)).length,2);
   await add("Broken");
   await page.waitForSelector('[aria-label="Retry Broken"]');
@@ -109,7 +109,7 @@ try {
   proc=await launch();
   await page.waitForFunction(()=>document.querySelector("#quality:not(:disabled)") && document.querySelectorAll("li.asset").length===2);
   if (await page.locator("#playlist").isHidden()) await page.click("#toggle-queue");
-  await page.waitForSelector("li.asset:has-text('0:12'):has-text('Ready')");
+  await page.waitForSelector('li.asset small[title*="Ready"]:has-text("0:12")');
   assert((await stat(join(folder,init[1]))).isFile());
   assert.equal((await stat(join(folder,init[0]))).mtimeMs,originalTime);
   console.log("Local ingest, duplicate reuse, previews, changed sources, failures and selective repair passed");
