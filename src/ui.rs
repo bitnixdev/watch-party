@@ -395,7 +395,8 @@ struct Sources {
         bluth::attr::custom("autocapitalize", "none"),
         bluth::attr::custom("spellcheck", "false"),
         required = true,
-        bluth::attr::custom("aria-label", "Public video URL (no login required)")
+        bluth::attr::custom("data-1p-ignore", "true"),
+        bluth::attr::custom("aria-label", "Playlist video link")
     )]
     url: (),
     #[el(button, id = "fetch", type = "submit")]
@@ -440,7 +441,7 @@ struct Queue {
     title: &'static str,
     #[el(ol, id = "queue")]
     list: (),
-    #[el(form, id = "sources", hidden = true)]
+    #[el(form, id = "sources", autocomplete = "off", hidden = true)]
     sources: Sources,
     #[el(div, class = "browse")]
     browse: Browse,

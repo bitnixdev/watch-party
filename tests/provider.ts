@@ -47,6 +47,8 @@ console.log("A <video> & title");
     await p.waitForSelector("#fetch:visible");
   }
   await p.waitForSelector("#url");
+  assert.equal(await p.getAttribute("#url","data-1p-ignore"),"true");
+  assert.equal(await p.getByRole("textbox",{name:"Playlist video link"}).count(),1);
   for (const attr of ["autocomplete","autocorrect"]) assert.equal(await p.getAttribute("#url",attr),"off");
   await p.fill("#url","https://example.com/watch?v=abcdefgh-_0");
   await p.click("#fetch");
