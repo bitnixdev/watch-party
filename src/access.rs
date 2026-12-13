@@ -50,8 +50,8 @@ pub fn origin(value: &str) -> Result<String> {
     Ok(canonical)
 }
 
-pub fn open(origin: &str, previous: Option<&str>) -> Result<Connection> {
-    let mut conn = Connection::open(DATABASE)?;
+pub fn open(origin: &str) -> Result<Connection> {
+    let conn = Connection::open(DATABASE)?;
     conn.busy_timeout(Duration::from_secs(2))?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
@@ -66,23 +66,12 @@ pub fn open(origin: &str, previous: Option<&str>) -> Result<Connection> {
             issued INTEGER NOT NULL, expires INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS sessions_invite ON sessions(invite);",
     )?;
-    let tx = conn.transaction()?;
-    tx.execute("INSERT OR IGNORE INTO site VALUES(1,?1)", [origin])?;
-    if let Some(previous) = previous.filter(|p| *p != origin) {
-        if tx.execute(
-            "UPDATE site SET origin=?1 WHERE origin=?2",
-            [origin, previous],
-        )? == 1
-        {
-            tx.execute("DELETE FROM invites", [])?; // cascades to old sessions
-        }
-    }
-    if !tx.query_row("SELECT origin=?1 FROM site", [origin], |r| {
+    conn.execute("INSERT OR IGNORE INTO site VALUES(1,?1)", [origin])?;
+    if !conn.query_row("SELECT origin=?1 FROM site", [origin], |r| {
         r.get::<_, bool>(0)
     })? {
         return Err("WATCH_ORIGIN differs from the origin bound to this state directory".into());
     }
-    tx.commit()?;
     Ok(conn)
 }
 

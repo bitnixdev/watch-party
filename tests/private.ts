@@ -138,26 +138,6 @@ try {
   await enter(b,replacement);
   admin("revoke-invite","2");
   await b.waitForSelector("text=Open a valid invitation");
-  // A configured move revokes all credentials once, not on every restart.
-  const old=admin("invite");
-  proc.kill(); await proc.exited;
-  const nextOrigin="https://new.example.org";
-  const moved={...env,WATCH_ORIGIN:nextOrigin,WATCH_PREVIOUS_ORIGIN:origin};
-  async function restartMoved() {
-    proc=Bun.spawn([binary],{cwd:dir,env:moved,stdout:"pipe",stderr:"inherit"});
-    for await (const chunk of proc.stdout) if (new TextDecoder().decode(chunk).includes(nextOrigin)) return;
-    throw new Error("Migrated room did not start");
-  }
-  await restartMoved();
-  const movedAdmin=(cmd:string)=>Bun.spawnSync([binary,cmd],{cwd:dir,env:moved});
-  const empty=movedAdmin("access");
-  assert.equal(empty.exitCode,0);
-  assert.equal(empty.stdout.toString(),"");
-  const fresh=movedAdmin("invite").stdout.toString();
-  assert(fresh.startsWith(nextOrigin+"/invite#") && fresh !== old);
-  proc.kill(); await proc.exited;
-  await restartMoved();
-  assert.match(movedAdmin("access").stdout.toString(),/Invite /);
   console.log("HTTPS invitation, cookie, origin, media ownership, revocation, rotation, restart and logout passed");
 } finally {
   await browser.close();

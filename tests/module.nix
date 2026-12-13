@@ -35,7 +35,6 @@ let
   legacy = evaluate {
     library = "/data/videos";
     reserveMB = 42;
-    previousHostName = "old.example.org";
   };
   defaults = evaluate {};
   invalid = evaluate {settings.maxClients = 0;};
@@ -46,7 +45,6 @@ in
   assert lib.hasSuffix "watch-party.json" (toString unit.environment.WATCH_CONFIG);
   assert legacy.systemd.services.watch-party.environment.WATCH_RESERVE_MB == "42";
   assert legacy.systemd.services.watch-party.environment.WATCH_LIBRARY == "/data/videos";
-  assert legacy.systemd.services.watch-party.environment.WATCH_PREVIOUS_ORIGIN == "https://old.example.org";
   assert !defaults.systemd.services.watch-party.serviceConfig.PrivateNetwork;
   assert defaults.services.watch-party.settings.maxClients == 32;
   assert !(builtins.tryEval invalid.services.watch-party.settings.maxClients).success; true

@@ -308,13 +308,7 @@ async fn main() -> Result<()> {
         return Err("Private state cannot run in demo mode. Use a separate directory.".into());
     }
     fs::set_permissions(".watch-party", fs::Permissions::from_mode(0o700))?;
-    let previous = (!admin)
-        .then(|| std::env::var("WATCH_PREVIOUS_ORIGIN").ok())
-        .flatten();
-    let database = private_origin
-        .as_deref()
-        .map(|o| access::open(o, previous.as_deref()))
-        .transpose()?;
+    let database = private_origin.as_deref().map(access::open).transpose()?;
     if admin {
         return access::admin(database.unwrap(), private_origin.as_deref().unwrap(), &args);
     }

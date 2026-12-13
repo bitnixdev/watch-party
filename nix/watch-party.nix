@@ -29,11 +29,6 @@ in {
       type = types.strMatching "[a-z0-9][a-z0-9.-]*";
       description = "Canonical DNS name of the HTTPS origin on port 443.";
     };
-    previousHostName = mkOption {
-      type = types.nullOr (types.strMatching "[a-z0-9][a-z0-9.-]*");
-      default = null;
-      description = "Migrate room state from exactly this HTTPS host, invalidating its invitations and sessions.";
-    };
     managedLibrary = mkEnableOption "provisioning a read-only curated library at /srv/watch-party";
     settings = mkOption {
       default = {};
@@ -131,9 +126,6 @@ in {
         }
         // optionalAttrs (settings.library != null) {
           WATCH_LIBRARY = settings.library;
-        }
-        // optionalAttrs (cfg.previousHostName != null) {
-          WATCH_PREVIOUS_ORIGIN = "https://${cfg.previousHostName}";
         };
       serviceConfig = {
         User = "watch-party";
