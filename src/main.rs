@@ -46,6 +46,11 @@ enum Input {
     #[serde(skip)]
     Recheck(String),
     #[serde(skip)]
+    Lookup {
+        link: String,
+        tx: oneshot::Sender<Option<ingest::Lookup>>,
+    },
+    #[serde(skip)]
     Browse {
         collection: ui::Collection,
         tx: oneshot::Sender<ui::Listings>,
@@ -129,6 +134,9 @@ fn coordinate(
                 Input::Join => store.room.join(viewer, now),
                 Input::Leave => store.room.leave(viewer),
                 Input::Report(r) => store.room.report(viewer, r, now),
+                Input::Lookup { link, tx } => {
+                    let _ = tx.send(store.room.catalog.lookup(&link));
+                }
                 Input::Browse { collection, tx } => {
                     let _ = tx.send(collection.entries(&store.room));
                 }
@@ -158,6 +166,44 @@ fn coordinate(
             let _ = reply.send(ok);
         }
     }
+}
+
+async fn metadata(
+    State(service): State<Service>,
+    link: String,
+) -> std::result::Result<axum::response::Html<String>, StatusCode> {
+    let (tx, rx) = oneshot::channel();
+    service
+        .events
+        .try_send(Event {
+            viewer: 0,
+            input: Input::Lookup { link, tx },
+            reply: None,
+        })
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let lookup = rx
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let info = match lookup {
+        ingest::Lookup::Cached(info) => info,
+        ingest::Lookup::Fetch(url) => {
+            // Hold the permit until the subprocess exits, even if the browser
+            // edits the URL or disconnects while the lookup is in flight.
+            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+            let slot = SLOTS
+                .try_acquire()
+                .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+            tokio::task::spawn_blocking(move || {
+                let _slot = slot;
+                ingest::fetch_metadata(&url)
+            })
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|_| StatusCode::BAD_GATEWAY)?
+        }
+    };
+    Ok(axum::response::Html(ui::metadata(info)))
 }
 
 // Fetch on demand so a large library or removal history doesn't travel
@@ -455,12 +501,16 @@ async fn main() -> Result<()> {
             }),
         )
         .route("/browse/{collection}", get(browse))
+        .route(
+            "/metadata",
+            post(metadata).layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
         .route("/room", get(upgrade))
         .route("/hls/{viewer}/{version}/{*path}", get(media::serve))
         .route("/session", get(|| async { StatusCode::NO_CONTENT }));
     if service.access.private() {
         app = app
-            .route("/invite", get(ui::invite))
+            .route("/invite", get(ui::page))
             .route(
                 "/invite.css",
                 get(|| async {

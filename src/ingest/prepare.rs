@@ -77,6 +77,69 @@ fn run_tool(cmd: &mut Command, timeout: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn downloader(dir: &Path) -> Result<Command> {
+    // Keep remote manifests away from media decoders. Allow portrait
+    // 1080x1920 posts and silent video when no combined format exists.
+    let formats = concat!(
+        "bv[width<=1080][height>1080][height<=1920][protocol=https]+ba[protocol=https]/",
+        "b[width<=1080][height>1080][height<=1920][protocol=https]/",
+        "bv[height<=1080][protocol=https]+ba[protocol=https]/",
+        "b[height<=1080][protocol=https]/",
+        "bv[height<=1080][protocol=https]/bv[width<=1080][height<=1920][protocol=https]"
+    );
+
+    let mut cmd = sandbox::command("yt-dlp", None, Some(dir))?;
+    cmd.args([
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-playlist",
+        "--no-cache-dir",
+        "--no-cookies",
+        "--no-cookies-from-browser",
+        "--use-extractors",
+        "default,-generic",
+        "--playlist-items",
+        "1",
+        "--match-filter",
+        "!is_live",
+        "--proxy",
+        "",
+        "-f",
+        formats,
+    ]);
+    Ok(cmd)
+}
+
+pub fn fetch_metadata(url: &str) -> Result<super::Metadata> {
+    let tmp = tempfile::Builder::new()
+        .prefix("prepare-")
+        .tempdir_in(".watch-party/work")?;
+    let output = run_tool(
+        downloader(tmp.path())?.args([
+            "--simulate",
+            "--skip-download",
+            "--no-check-formats",
+            "--socket-timeout",
+            "5",
+            "--retries",
+            "0",
+            "--extractor-retries",
+            "0",
+            "--print",
+            "%(.{title,duration,uploader,extractor})j",
+            "--",
+            url,
+        ]),
+        15,
+    )?;
+    let mut info: super::Metadata = serde_json::from_slice(&output)?;
+    info.title = info.title.trim().chars().take(150).collect();
+    if info.title.is_empty() {
+        return Err("missing video title".into());
+    }
+    Ok(info)
+}
+
 pub fn run(mut asset: Asset, job: Job, library: &Library) -> std::result::Result<Asset, String> {
     if !matches!(job, Job::Check) && !space_for(0) {
         return Err("Cache space reserve reached. Free space and retry.".into());
@@ -167,32 +230,9 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
                 return Err("Remote downloads disabled".into());
             }
             let url = source.download_url().ok_or("unsupported video URL")?;
-            // Keep remote manifests away from media decoders. Allow portrait
-            // 1080x1920 posts and silent video when no combined format exists.
-            let formats = concat!(
-                "bv[width<=1080][height>1080][height<=1920][protocol=https]+ba[protocol=https]/",
-                "b[width<=1080][height>1080][height<=1920][protocol=https]/",
-                "bv[height<=1080][protocol=https]+ba[protocol=https]/",
-                "b[height<=1080][protocol=https]/",
-                "bv[height<=1080][protocol=https]/bv[width<=1080][height<=1920][protocol=https]"
-            );
             let out = run_tool(
-                sandbox::command("yt-dlp", None, Some(tmp.path()))?
+                downloader(tmp.path())?
                     .args([
-                        "--ignore-config",
-                        "--no-plugin-dirs",
-                        "--no-playlist",
-                        "--no-cache-dir",
-                        "--no-cookies",
-                        "--no-cookies-from-browser",
-                        "--use-extractors",
-                        "default,-generic",
-                        "--playlist-items",
-                        "1",
-                        "--match-filter",
-                        "!is_live",
-                        "--proxy",
-                        "",
                         "--socket-timeout",
                         "20",
                         "--retries",
@@ -202,8 +242,6 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
                         "after_move:%(title)s",
                         "--merge-output-format",
                         "mkv",
-                        "-f",
-                        formats,
                         "-o",
                         "video.%(ext)s",
                         "--",

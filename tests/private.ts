@@ -89,18 +89,27 @@ try {
     const result=await page.goto(link);
     assert.equal(result?.headers()["referrer-policy"],"no-referrer");
     await page.waitForSelector(".enter:enabled");
-    assert.equal(page.url(),origin+"/invite");
+    assert.equal(page.url(),link);
     await page.click(".enter");
     await page.waitForSelector(".join:enabled");
+    assert.equal(page.url(),link);
     assert(await page.locator("#sources").isHidden());
     assert(await page.locator("#library").isVisible());
+    assert.equal(await page.locator("header").count(),0);
+    assert.equal(await page.locator("footer :is(#presence,#logout,#toggle-queue)").count(),3);
+    await page.click("#toggle-queue");
+    assert(await page.locator("#playlist").isHidden());
+    await page.click("#toggle-queue");
+    assert(await page.locator("#playlist").isVisible());
     assert(!urls.some(x=>x.includes(link.split("#")[1])||x.includes("/hls/")));
     const [cookie]=await page.context().cookies();
     assert(cookie.secure && cookie.httpOnly && cookie.sameSite==="Strict" && cookie.name.startsWith("__Host-"));
     assert.equal(await page.evaluate(()=>document.cookie),"");
   }
   await enter(a,first);
-  await enter(b,first);
+  await enter(b,a.url());
+  assert.equal((await a.request.post(origin+"/metadata",{data:"https://youtu.be/abcdefgh-_0",headers:{Origin:origin}})).status(),400);
+  assert.equal((await anon.post(origin+"/metadata",{data:"https://youtu.be/abcdefgh-_0",headers:{Origin:origin}})).status(),401);
   const wsHeaders={Origin:"https://wrong.test",Connection:"Upgrade",Upgrade:"websocket",
     "Sec-WebSocket-Version":"13","Sec-WebSocket-Key":"dGhlIHNhbXBsZSBub25jZQ=="};
   assert.equal((await a.request.get(origin+"/room",{headers:wsHeaders})).status(),403);
@@ -141,6 +150,7 @@ try {
   proc=await launch();
   await b.reload();
   await b.waitForSelector(".join:enabled");
+  assert.equal(b.url(),first);
   const replacement=admin("rotate");
   assert.match(admin("access"), /Invite 2 never expires/);
   await b.waitForSelector("text=Open a valid invitation");

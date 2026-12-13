@@ -17,6 +17,12 @@ try {
   const calls=join(dir,"calls");
   await writeFile(join(bin,"yt-dlp"),`#!/usr/bin/env bun
 import {appendFileSync,copyFileSync} from "node:fs";
+if (process.argv.includes("--simulate")) {
+  if (!process.argv.includes("--skip-download") || process.argv.includes("--no-simulate")) process.exit(1);
+  appendFileSync(process.env.CALLS+".metadata",process.argv.at(-1)+"\\n");
+  console.log(JSON.stringify({title:"A <video> & title",uploader:"Demo channel",duration:65,extractor:"youtube"}));
+  process.exit(0);
+}
 appendFileSync(process.env.CALLS,JSON.stringify(process.argv.slice(2))+"\\n");
 if (process.argv.at(-1).endsWith("resumeJob01") && !require("node:fs").existsSync(process.env.CALLS+".started")) {
   appendFileSync(process.env.CALLS+".started","yes");
@@ -36,13 +42,28 @@ console.log("A <video> & title");
   await p.goto(url);
   async function enqueue(source:string) {
     await p.fill("#url",source);
+    await p.click("#fetch");
     await p.click("#enqueue");
-    await p.waitForSelector("#enqueue:enabled");
+    await p.waitForSelector("#fetch:visible");
   }
-  await enqueue("https://example.com/watch?v=abcdefgh-_0");
+  await p.waitForSelector("#url");
+  for (const attr of ["autocomplete","autocorrect"]) assert.equal(await p.getAttribute("#url",attr),"off");
+  await p.fill("#url","https://example.com/watch?v=abcdefgh-_0");
+  await p.click("#fetch");
+  await p.waitForSelector("#metadata:has-text('single public video')");
   assert.equal(await p.locator("#queue li").count(),1);
-  assert.match(await p.innerText("#notice"), /single public video/);
+  assert(await p.isHidden("#enqueue"));
   assert.equal(await p.inputValue("#url"),"https://example.com/watch?v=abcdefgh-_0");
+  await p.fill("#url","https://youtu.be/abcdefgh-_0");
+  await p.press("#url","Enter");
+  await p.waitForSelector("#enqueue");
+  assert.match(await p.innerText("#metadata"), /Demo channel · 1:05/);
+  assert.equal(await p.locator("#metadata video").count(),0);
+  assert.equal(await p.locator("#queue li").count(),1);
+  assert(!await Bun.file(calls).exists());
+  await p.fill("#url","https://youtu.be/abcdefgh-_0?t=10");
+  assert(await p.isHidden("#enqueue"));
+  assert.equal(await p.innerText("#metadata"),"");
   await enqueue("https://youtu.be/abcdefgh-_0?t=10");
   assert.equal(await p.inputValue("#url"),"");
   await enqueue("https://www.youtube.com/watch?v=abcdefgh-_0&list=ignored");
@@ -57,7 +78,9 @@ console.log("A <video> & title");
   await proc.exited;
   proc=await launch();
   await p.waitForSelector(".join:enabled");
+  const lookups = await readFile(calls+".metadata","utf8");
   await enqueue("https://youtube.com/shorts/abcdefgh-_0");
+  assert.equal(await readFile(calls+".metadata","utf8"),lookups);
   await p.waitForSelector("li.asset:has-text('Ready')");
   const args=JSON.parse((await readFile(calls,"utf8")).trim());
   assert.equal(args.at(-1),"https://www.youtube.com/watch?v=abcdefgh-_0");

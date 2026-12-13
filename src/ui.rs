@@ -6,6 +6,21 @@ use bluth::{
     el,
 };
 
+pub fn metadata(info: crate::ingest::Metadata) -> String {
+    let duration = info.duration.filter(|s| s.is_finite() && *s > 0.).map(|s| {
+        let seconds = s.round() as u64;
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    });
+    let details = [info.extractor, info.uploader, duration]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(100).collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Rendered(&(el::strong((), info.title), el::small((), details))).string()
+}
+
 fn asset(room: &Room, id: u64) -> Option<&crate::ingest::Asset> {
     room.catalog.assets.get(room.state.sources.get(&id)?)
 }
@@ -184,23 +199,8 @@ struct Head {
 
 #[derive(Element)]
 struct Body {
-    #[el(header)]
-    header: Header,
     #[el(main)]
     main: Layout,
-}
-
-#[derive(Element)]
-struct Header {
-    #[el(h1)]
-    title: &'static str,
-    #[el(span, id = "presence")]
-    presence: &'static str,
-    #[el(div, id = "tools", hidden = true)]
-    tools: Tools,
-    #[el(button, id = "logout", hidden = true)]
-    #[default("Sign out")]
-    logout: &'static str,
 }
 
 #[derive(Element)]
@@ -226,9 +226,11 @@ struct Tools {
         button,
         id = "toggle-queue",
         bluth::attr::custom("aria-controls", "playlist"),
-        bluth::attr::custom("aria-expanded", "false")
+        bluth::attr::custom("aria-expanded", "true")
     )]
     queue: &'static str,
+    #[el(button, id = "logout", hidden = true)]
+    logout: &'static str,
 }
 
 #[derive(Element)]
@@ -243,6 +245,8 @@ struct Layout {
 struct Player {
     #[el(div, class = "stage")]
     stage: Stage,
+    #[el(h2, id = "prompt")]
+    prompt: &'static str,
     #[el(footer)]
     footer: Transport,
 }
@@ -267,8 +271,10 @@ struct Transport {
     controls: Controls,
     #[el(p, id = "pending", role = "status")]
     pending: (),
-    #[el(div, id = "settings")]
-    settings: (),
+    #[el(div, id = "limit")]
+    limit: Limit,
+    #[el(div, id = "tools")]
+    tools: Tools,
     #[el(div, id = "preview-option", hidden = true)]
     preview_option: PreviewOption,
     #[el(p, id = "notice", role = "alert")]
@@ -292,18 +298,6 @@ struct Stage {
     #[el(span, id = "audio", hidden = true)]
     #[default("Audio only")]
     audio: &'static str,
-    #[el(div, id = "gate")]
-    gate: Gate,
-}
-
-#[derive(Element)]
-struct Gate {
-    #[el(h2, id = "prompt")]
-    prompt: &'static str,
-    #[el(div, id = "limit")]
-    limit: Limit,
-    #[el]
-    join: Button,
 }
 
 #[derive(Element)]
@@ -331,12 +325,16 @@ struct Quality {
 struct Status {
     #[el(strong, id = "status", role = "status")]
     status: &'static str,
+    #[el(span, id = "presence")]
+    presence: &'static str,
     #[el(time, id = "time")]
     time: (),
 }
 
 #[derive(Element)]
 struct Controls {
+    #[el]
+    join: Button,
     #[el]
     play: Button,
     #[el(button, id = "skip")]
@@ -369,11 +367,19 @@ struct Sources {
         id = "url",
         type = "url",
         placeholder = "Paste a video link",
+        autocomplete = "off",
+        bluth::attr::custom("autocorrect", "off"),
+        bluth::attr::custom("autocapitalize", "none"),
+        bluth::attr::custom("spellcheck", "false"),
         required = true,
         bluth::attr::custom("aria-label", "Public video URL (no login required)")
     )]
     url: (),
-    #[el(button, id = "enqueue", type = "submit")]
+    #[el(button, id = "fetch", type = "submit")]
+    fetch: &'static str,
+    #[el(div, id = "metadata", role = "status")]
+    metadata: (),
+    #[el(button, id = "enqueue", type = "button", hidden = true)]
     submit: &'static str,
 }
 
@@ -483,39 +489,50 @@ pub async fn invite() -> impl IntoResponse {
 }
 
 pub async fn page() -> impl IntoResponse {
-    let gate = Gate {
-        prompt: "Join playback",
-        limit: Limit {
-            label: "Data limit",
-            quality: [
-                ("audio", "Audio only"),
-                ("144", "Extreme saver · 144p"),
-                ("240", "Data saver · 240p"),
-                ("360", "Low · 360p"),
-                ("480", "Standard · 480p"),
-                ("720", "HD · 720p"),
-                ("1080", "Full HD · 1080p"),
-                ("auto", "Auto · no limit"),
-            ]
-            .into_iter()
-            .map(|(id, label)| Quality { id, label })
-            .collect(),
-            cost: (),
-            usage: (),
-        },
-        join: button("join", "Join playback"),
-    };
-    let controls = Controls::new(button("play", "Play"), "Skip");
+    let controls = Controls::new(
+        button("join", "Join playback"),
+        button("play", "Play"),
+        "Skip",
+    );
     let player = Player {
-        stage: Stage::new(gate),
+        stage: Stage {
+            video: (),
+            ink: (),
+            audio: "Audio only",
+        },
+        prompt: "Connecting…",
         footer: Transport {
-            status: Status::new("Connecting…"),
+            status: Status::new("Connecting…", "Connecting…"),
             controls,
             seek: (),
             preview: (),
             preview_option: PreviewOption::new("Show previews while scrubbing"),
             pending: (),
-            settings: (),
+            limit: Limit {
+                label: "Data limit",
+                quality: [
+                    ("audio", "Audio only"),
+                    ("144", "Extreme saver · 144p"),
+                    ("240", "Data saver · 240p"),
+                    ("360", "Low · 360p"),
+                    ("480", "Standard · 480p"),
+                    ("720", "HD · 720p"),
+                    ("1080", "Full HD · 1080p"),
+                    ("auto", "Auto · no limit"),
+                ]
+                .into_iter()
+                .map(|(id, label)| Quality { id, label })
+                .collect(),
+                cost: (),
+                usage: (),
+            },
+            tools: Tools {
+                draw: "Draw",
+                keep: "Keep ink",
+                clear: "Clear all",
+                queue: "Queue",
+                logout: "Sign out",
+            },
             notice: (),
         },
     };
@@ -525,7 +542,9 @@ pub async fn page() -> impl IntoResponse {
         sources: Sources {
             label: "Add to queue",
             url: (),
-            submit: "Add",
+            fetch: "Fetch",
+            metadata: (),
+            submit: "Add to queue",
         },
         browse: Browse {
             library: "Library",
@@ -543,17 +562,6 @@ pub async fn page() -> impl IntoResponse {
     Page {
         head: Head::new("Watch Party"),
         body: Body {
-            header: Header {
-                title: "Watch Party",
-                presence: "Connecting…",
-                tools: Tools {
-                    draw: "Draw",
-                    keep: "Keep ink",
-                    clear: "Clear all",
-                    queue: "Queue",
-                },
-                logout: "Sign out",
-            },
             main: Layout { player, queue },
         },
     }

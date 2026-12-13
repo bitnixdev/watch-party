@@ -25,6 +25,9 @@ try {
   const a = await browser.newPage();
   const b = await browser.newPage({viewport:{width:390,height:844}});
   await Promise.all([join(a),join(b)]);
+  await a.waitForFunction(() => Number(getComputedStyle(document.querySelector("footer")!).opacity) < 0.3);
+  await a.mouse.move(100,100);
+  await a.waitForFunction(() => getComputedStyle(document.querySelector("footer")!).opacity === "1");
   await a.click("#draw");
   const rect = (await a.locator("#ink").boundingBox())!;
   const x = rect.x + rect.width/2, y = rect.y + rect.height/2;

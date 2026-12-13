@@ -2,7 +2,7 @@ mod prepare;
 mod sandbox;
 pub use sandbox::init as configure_workers;
 mod source;
-pub use prepare::init;
+pub use prepare::{fetch_metadata, init};
 
 use crate::{ladder::VIDEO, room::Playback};
 use serde::{Deserialize, Serialize};
@@ -167,7 +167,38 @@ pub struct Catalog {
     pub checks: BTreeSet<String>,
 }
 
+#[derive(Deserialize)]
+pub struct Metadata {
+    pub title: String,
+    pub duration: Option<f64>,
+    pub uploader: Option<String>,
+    pub extractor: Option<String>,
+}
+
+pub enum Lookup {
+    Cached(Metadata),
+    Fetch(String),
+}
+
 impl Catalog {
+    // Do not create an asset, schedule preparation or mutate the queue here.
+    pub fn lookup(&self, link: &str) -> Option<Lookup> {
+        if !self.library.downloads {
+            return None;
+        }
+        let (key, candidate) = self.library.resolve(link)?;
+        let url = candidate.source.download_url()?;
+        if let Some(asset) = self.assets.get(&key).filter(|a| a.digest.is_some()) {
+            return Some(Lookup::Cached(Metadata {
+                title: asset.title.clone(),
+                duration: Some(asset.duration as f64 / 1000.0),
+                uploader: None,
+                extractor: None,
+            }));
+        }
+        Some(Lookup::Fetch(url))
+    }
+
     pub fn enqueue(&mut self, value: &str) -> Option<String> {
         let (key, asset) = self.library.resolve(value)?;
         if !self.assets.contains_key(&key) {

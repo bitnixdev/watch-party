@@ -59,7 +59,6 @@ let viewer: number, duration: number;
 let sentBytes = 0;
 let lastMessage = 0;
 const delivery = new Delivery(video, quality, exitPlayback);
-const limit = el("#limit");
 let state: Snapshot | undefined;
 let joined = false;
 let active = false;
@@ -73,9 +72,10 @@ function showQueue(open: boolean) {
   queueToggle.setAttribute("aria-expanded", String(open));
   el("#playlist").hidden = !open;
 }
+showQueue(true);
 queueToggle.onclick = () => showQueue(!!el("#playlist").hidden);
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && joined && !picker.open) {
+  if (e.key === "Escape" && !el("#playlist").hidden && !picker.open) {
     showQueue(false);
     queueToggle.focus();
   }
@@ -163,7 +163,10 @@ function connect() {
           }
         }
         render();
-        if (msg.ok && link && url.value.trim() === link) url.value = "";
+        if (msg.ok && link && url.value.trim() === link) {
+          url.value = "";
+          resetFetch();
+        }
         if (!msg.ok) notice.textContent = link
           ? "Could not add this link. Use the full HTTPS address of a single public video or post."
           : "Could not apply this change. Check the source or queue and try again.";
@@ -353,11 +356,64 @@ seek.onchange = () => {
 };
 seek.onpointercancel = () => { scrub = undefined; preview.hidden = true; };
 
-sources.onsubmit = event => {
+const fetchButton = button("#fetch");
+const enqueue = button("#enqueue");
+const metadata = el("#metadata");
+let lookup: AbortController | undefined;
+let fetched: string | undefined;
+
+function resetFetch() {
+  lookup?.abort();
+  lookup = undefined;
+  fetched = undefined;
+  metadata.replaceChildren();
+  enqueue.hidden = true;
+  fetchButton.hidden = false;
+  fetchButton.disabled = false;
+  fetchButton.textContent = "Fetch";
+}
+url.oninput = resetFetch;
+sources.onsubmit = async event => {
   event.preventDefault();
   const link = url.value.trim();
-  const intent = command("enqueue", {source:link});
-  if (intent) intent.link = link;
+  if (lookup || fetched === link) return;
+  resetFetch();
+  const request = new AbortController();
+  lookup = request;
+  fetchButton.disabled = true;
+  fetchButton.textContent = "Fetching…";
+  try {
+    const response = await fetch("/metadata", {
+      method:"POST", body:link, signal:request.signal, redirect:"error",
+    });
+    if (request.signal.aborted) return;
+    if (!response.ok) {
+      metadata.textContent = response.status === 400
+        ? "Use the HTTPS link to a single public video or post."
+        : response.status === 429 ? "Other links are being checked. Try again shortly."
+        : "Could not fetch video details. Check that it plays without signing in and try again.";
+      return;
+    }
+    const html = await response.text();
+    if (request.signal.aborted || link !== url.value.trim()) return;
+    metadata.innerHTML = html;
+    fetched = link;
+    fetchButton.hidden = true;
+    enqueue.hidden = false;
+  } catch {
+    if (!request.signal.aborted) metadata.textContent = "Could not reach the room. Try again.";
+  } finally {
+    if (lookup === request) {
+      lookup = undefined;
+      fetchButton.disabled = false;
+      fetchButton.textContent = "Fetch";
+    }
+  }
+};
+enqueue.onclick = () => {
+  if (!fetched || fetched !== url.value.trim()) return resetFetch();
+  const intent = command("enqueue", {source:fetched});
+  if (intent) intent.link = fetched;
 };
 
 function filterChoices() {
@@ -440,18 +496,17 @@ function render() {
   const empty = !room?.entry;
   const unavailable = playable() && !state?.policies.some(p=>p.id===quality.value);
   const preparing = !empty && (!playable() || unavailable);
-  el("#gate").hidden = joined && !empty && !preparing;
+  el("#prompt").hidden = joined && !empty && !preparing;
   video.hidden = !joined || empty || preparing;
   el("#preview-option").hidden = !joined || !current()?.preview || quality.value === "audio";
-  el("#prompt").textContent = room && empty ? "Add a clip to get started" : "Ready to watch?";
+  el("#prompt").textContent = !room ? "Connecting…" : empty ? "Open the queue to add a video" :
+    current()?.title ?? "Test clip " + room.entry;
   if (preparing) el("#prompt").textContent = unavailable ? "Waiting for your data limit" : current()?.error || current()?.stage || "Preparing…";
-  if (joined && limit.parentElement !== el("#settings")) el("#settings").append(limit);
-  if (!joined && limit.parentElement !== el("#gate")) join.before(limit);
   el("#audio").hidden = !joined || empty || preparing || quality.value !== "audio";
   quality.disabled = !state;
   join.disabled = empty || !delivery.available || active;
-  join.hidden = !!room && (empty || preparing);
-  limit.hidden = !!room && (empty || (preparing && !unavailable));
+  join.hidden = joined;
+  play.hidden = !joined;
   el("#pending").textContent = pending.size
     ? (state ? "Confirming " : "Reconnecting to confirm ") + [...pending.values()].map(x=>x.label).join(", ") + "…"
     : "";
@@ -467,8 +522,7 @@ function render() {
   el("#presence").textContent = state ? (joined ? "Viewer " + viewer + " · " : "") + state.active.length + " watching" : "Connecting…";
   const status = el("#status");
   document.body.classList.toggle("watching", joined);
-  el("#tools").hidden = !joined;
-  if (!joined) showQueue(true);
+
   ink.update(video.hidden || quality.value === "audio" || !active ? null : room?.entry ?? null, viewer);
   for (const b of document.querySelectorAll<HTMLButtonElement>("#queue button")) {
     b.disabled = !room || b.dataset.unavailable === "true" || pending.has("entry:" + b.closest("li")!.dataset.id);
@@ -486,13 +540,13 @@ for (const event of ["waiting","canplay","seeked","playing","pause","ended","loa
   video.addEventListener(event, () => { sync(); report(); });
 }
 video.onerror = () => { if (joined) exitPlayback("Could not load the clip. Join again to retry."); };
-// Get chrome out of the picture while watching; keep focus and touch accessible.
+// Dim idle playback controls without disabling keyboard or touch interaction.
 let idle: ReturnType<typeof setTimeout>;
 function reveal() {
   document.body.classList.remove("idle");
   clearTimeout(idle);
   idle = setTimeout(() => {
-    if (joined && !video.paused && !video.hidden) document.body.classList.add("idle");
+    if (joined && !video.hidden) document.body.classList.add("idle");
   }, 3200);
 }
 for (const event of ["pointermove", "pointerdown", "keydown", "focusin"])

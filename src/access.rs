@@ -261,7 +261,7 @@ async fn authorize(service: &Service, req: &mut Request) -> std::result::Result<
     let session = if service.access.private() {
         let public = matches!(
             (req.method(), req.uri().path()),
-            (&Method::GET, "/invite" | "/invite.js" | "/invite.css") | (&Method::POST, "/session")
+            (&Method::GET, "/invite.js" | "/invite.css") | (&Method::POST, "/session")
         );
         if public {
             return Ok(());
@@ -290,6 +290,7 @@ async fn authorize(service: &Service, req: &mut Request) -> std::result::Result<
 pub async fn guard(State(service): State<Service>, mut req: Request, next: Next) -> Response {
     let mut response=match authorize(&service,&mut req).await {
         Ok(())=>next.run(req).await,
+        Err(StatusCode::UNAUTHORIZED) if req.method()==Method::GET && req.uri().path()=="/invite"=>crate::ui::invite().await.into_response(),
         Err(StatusCode::UNAUTHORIZED) if req.uri().path()=="/"=>(StatusCode::UNAUTHORIZED,Html(
             "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>Watch Party</title><link rel=stylesheet href=/invite.css><main><h1>Watch Party</h1><p>Open a valid invitation link to join this private room.</p></main></html>"
         )).into_response(),

@@ -1,6 +1,6 @@
 // A fragment never travels in the HTTP request, access logs or Referer.
 const invite = location.hash.slice(1);
-history.replaceState(null, "", "/invite");
+window.addEventListener("hashchange", () => location.reload());
 const message = document.querySelector("#message")!;
 const enter = document.querySelector<HTMLButtonElement>("button.enter")!;
 const invalid = "This invitation is missing, expired or revoked. Ask for a new link.";
@@ -20,7 +20,7 @@ enter.onclick = async () => {
       return;
     }
     if (!response.ok) throw new Error();
-    location.replace("/");
+    location.reload();
   } catch {
     message.textContent = "Couldn’t reach the room. Try again.";
     enter.disabled = false;
