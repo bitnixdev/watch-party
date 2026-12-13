@@ -135,7 +135,7 @@ fn snapshot(store: &Store, sessions: &media::Sessions) -> String {
     json!({"type":"state","room":{"generation":s.generation,"entry":s.entry,"position":s.position,
         "revision":s.revision,"playing":s.playing,"current":current},
         "queue":ui::queue(r),"downloads":r.catalog.library.downloads,"duration":r.duration(),"policies":policies,
-        "anchor":r.anchor,"active":r.active(),"names":r.names()})
+        "playbackBy":r.playback_by,"anchor":r.anchor,"active":r.active(),"names":r.names()})
     .to_string()
 }
 

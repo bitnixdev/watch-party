@@ -66,6 +66,7 @@ try {
   await Bun.sleep(2000);
   await b.goto(url);
   await at(b,1,true);
+  assert.equal(await b.textContent("#playback-toast"), "");
   await Bun.sleep(1200);
   assert((await position(b)) > 2);
   const drift = [];
@@ -86,6 +87,7 @@ try {
   const before = await position(b);
   await b.waitForFunction(t=>document.querySelector("video")!.currentTime>t+3.2,before);
   assert(!(await b.innerText("#status")).includes("Waiting"));
+  assert.equal(await a.textContent("#playback-toast"), "");
   await b.click(".play");
   await a.evaluate(() => {
     const v = document.querySelector("video")!;
@@ -93,12 +95,21 @@ try {
     v.dispatchEvent(new Event("canplay"));
   });
   await at(a,1,false);
+  assert.equal(await a.textContent("#playback-toast"), "Someone paused");
+  assert.equal(await b.textContent("#playback-toast"), "");
+  await b.evaluate(() => {
+    const name = document.querySelector<HTMLInputElement>("#display-name")!;
+    name.value = "Jamie";
+    name.dispatchEvent(new Event("change"));
+  });
   await seek(b, 18000);
   await a.waitForFunction(() => Math.abs(document.querySelector("video")!.currentTime - 18) < 0.1);
   await b.click(".play");
   await at(a,1,true);
+  assert.equal(await a.textContent("#playback-toast"), "Jamie pressed play");
   await a.click("#skip");
   await Promise.all(pages.map(p => at(p,3,true)));
+  assert.equal(await a.textContent("#playback-toast"), "");
   await seek(a,59000);
   await Promise.all(pages.map(p => at(p,2,true)));
   await b.click("#more");

@@ -77,6 +77,8 @@ pub struct Room {
     pub catalog: crate::ingest::Catalog,
     // Server time at which playback started from state.position.
     pub anchor: Option<u64>,
+    // Attribution for the current play/pause transition, never persisted.
+    pub playback_by: Option<Id>,
     viewers: BTreeMap<Id, Viewer>,
 }
 
@@ -164,6 +166,7 @@ impl Room {
     }
 
     fn select(&mut self, entry: Option<Id>, position: u64) {
+        self.playback_by = None;
         self.state.generation += 1;
         self.state.entry = entry;
         self.state.playing &= entry.is_some() && (position == 0 || position < self.duration());
@@ -275,10 +278,14 @@ impl Room {
                         if self.duration() > 0 && self.state.position == self.duration() {
                             self.select(Some(entry), 0);
                         }
+                        if !self.state.playing {
+                            self.playback_by = Some(viewer);
+                        }
                         self.state.playing = true;
                     }
                     Pause if !self.state.playing => (),
                     Pause => {
+                        self.playback_by = Some(viewer);
                         self.state.playing = false;
                         self.hold(self.position(now));
                     }
@@ -300,6 +307,7 @@ impl Room {
         }
         let position = self.position(now);
         if self.viewers.is_empty() {
+            self.playback_by = None;
             self.state.playing = false;
             self.hold(position);
         } else if !self.playable() {

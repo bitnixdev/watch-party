@@ -385,6 +385,8 @@ struct Transport {
         bluth::attr::custom("aria-label", "Shared position")
     )]
     seek: (),
+    #[el(span, id = "playback-toast", role = "status")]
+    playback_toast: (),
     #[el(div, id = "preview", hidden = true)]
     preview: (),
     #[el(time, id = "time")]
@@ -699,6 +701,7 @@ pub async fn page() -> impl IntoResponse {
         prompt: "Connecting…",
         footer: Transport {
             seek: (),
+            playback_toast: (),
             preview: (),
             time: (),
             viewers: ViewerCount {

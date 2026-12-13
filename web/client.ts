@@ -10,6 +10,7 @@ type Room = {
 type Snapshot = {
   duration:number; policies:Policy[]; queue:string; downloads:boolean;
   room: Room; anchor: number | null;
+  playbackBy: number | null;
   active: number[]; names: Record<number,string>;
 };
 
@@ -119,6 +120,7 @@ function command(action: string, args: { source?:string; forward?:boolean; id?:n
   const data = JSON.stringify({ type:"command", op, entry:room.entry, generation:room.generation, action, ...args });
   const intent: Intent = { op, data, lastSent:0 };
   if (action === "play" || action === "pause") {
+    showPlayback();
     const sent = action === "play";
     intent.playback = {entry:room.entry,sent,desired:sent};
   }
@@ -212,6 +214,7 @@ function connect() {
     }
   };
   ws.onclose = async () => {
+    showPlayback();
     state = undefined;
     joined = active = false;
     aligning = true;
@@ -233,6 +236,14 @@ function connect() {
   };
 }
 
+const playbackToast = el("#playback-toast");
+let toastTimer: number | undefined;
+function showPlayback(message = "") {
+  clearTimeout(toastTimer);
+  playbackToast.textContent = message;
+  if (message) toastTimer = window.setTimeout(() => showPlayback(), 3000);
+}
+
 function receive(next: Snapshot) {
   if (state && next.room.revision < state.room.revision) return;
   const changed = !state || state.room.entry !== next.room.entry || playable(state) !== playable(next) ||
@@ -241,6 +252,12 @@ function receive(next: Snapshot) {
   const refresh = !state || changed || JSON.stringify(state.policies)!==JSON.stringify(next.policies);
   const reset = next.room.generation !== state?.room.generation ||
     (next.anchor === null && state?.anchor !== null);
+  if (!state || state.room.entry !== next.room.entry) showPlayback();
+  else if (state.room.playing !== next.room.playing) {
+    const by = next.playbackBy;
+    if (!joined || !active || by == null || by === viewer) showPlayback();
+    else showPlayback((next.names[by] || "Someone") + (next.room.playing ? " pressed play" : " paused"));
+  }
   renderQueue(next);
   state = next;
   duration = next.duration;
@@ -434,6 +451,7 @@ function sync() {
 }
 
 function exitPlayback(reason = "") {
+  showPlayback();
   stopped = true;
   joined = false;
   scrub = undefined;
