@@ -116,9 +116,11 @@ Scaffold the flake, Rust service, SQLite schema and minimal browser client. Use 
 - Test brief stalls, sustained stalls, rate correction in both directions, manual pause during a hold, seek during a hold, disconnect and rejoin. After settling on a healthy network aim for <250 ms observed drift; measure with the timestamped fixture.
 - Restart restores the queue and position paused. No media request before join. Document how to run the two-client demo and tests.
 
-### 2. Adaptive delivery and data limits
+### 2. Adaptive delivery, data limits and phone/tablet support
 
 Produce audio-only and at least two aligned video variants, then expand the ladder. Test a fast client and a throttled client together. Inspect network requests in Safari (including Private Browsing) and an hls.js browser: no over-cap variants, no video in audio-only mode, no next-item downloads, and no transport echo on quality changes. Compare byte counts against estimates.
+
+Test on real phones and tablets in Safari on iOS/iPadOS and Chrome on Android. In portrait and landscape, verify that viewers can choose a data limit before any media loads, join playback, scrub and manage the queue by touch. Check that backgrounding or locking a device does not leave the group waiting indefinitely and that returning viewers can rejoin at the current position.
 
 ### 3. Durable ingestion, cache and previews
 
