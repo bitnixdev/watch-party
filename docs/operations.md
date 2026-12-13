@@ -10,7 +10,13 @@ Add `inputs.watch-party.url = "github:bitnixdev/watch-party";` to your flake. Th
   services.watch-party = {
     enable = true;
     hostName = "room.example.org";
-    # library = "/srv/videos";
+    settings = {
+      # library = "/srv/videos";  # optional, read-only to watch-party
+      reserveMB = 1000;
+      maxClients = 32;
+      maxTransfers = 24;
+      # Additional application settings can go here, including nested objects.
+    };
     nginx = {
       enable = true;
       certificate = "/run/ssl/room/fullchain.pem";
@@ -19,6 +25,10 @@ Add `inputs.watch-party.url = "github:bitnixdev/watch-party";` to your flake. Th
   };
 }
 ```
+
+`settings` is a free-form JSON object. Nix checks known fields but passes additional keys, including those inside `settings.youtubeProxy`, to the package unchanged. This version ignores unknown fields. Keep service wiring (`hostName`, `package`, `nginx`) outside `settings`. **Do not put secrets in settings**: the generated JSON file is in the Nix store.
+
+The service reads the file named by `WATCH_CONFIG`. For compatibility with older configurations and packages, `library`, `reserveMB` and `youtubeProxy` still work directly under `services.watch-party`, and the module also sets the corresponding `WATCH_LIBRARY`, `WATCH_RESERVE_MB` and `WATCH_YOUTUBE_PROXY` environment variables. These take precedence over the file when running manually.
 
 The module uses `/var/lib/watch-party` as its working directory and `/run/watch-party/http.sock` for nginx. It does not provision DNS, certificates or firewall rules. Leave nginx disabled until ready to serve HTTPS. To administer the room locally, run commands as the service user in the **same working directory** with the same origin, for example:
 
@@ -32,7 +42,7 @@ sudo -u watch-party -D /var/lib/watch-party env WATCH_ORIGIN=https://room.exampl
 
 Private ingestion requires the Linux Nix package and working unprivileged user namespaces. The service preflights Bubblewrap for configured media and never falls back to unsandboxed tools. FFprobe and FFmpeg run without networking and see the read-only Nix store, a private temporary filesystem and only the selected input and/or staging output from room storage. The module limits the service and workers together to two CPUs of time, 2 GiB of memory and 160 tasks. These are **shared** limits, not independent worker reservations. The local demo runs native tools; use only trusted fixtures there.
 
-By default the service has a private network namespace. Setting `youtubeProxy = { address = "…"; port = 3128; };` enables downloader networking and permits the specified dedicated IPv4 address at the service cgroup boundary. The downloader and its merge subprocesses inherit this policy. **Before enabling**, verify cgroup BPF enforcement on the actual host, restrict egress independently to the proxy port and verify the [filtering policy below](#youtube-optional). IP filtering alone does not constrain ports or validate destinations behind a proxy. Do not enable this on an unverified host.
+By default the service has a private network namespace. Setting `settings.youtubeProxy = { address = "…"; port = 3128; };` enables downloader networking and permits the specified dedicated IPv4 address at the service cgroup boundary. The downloader and its merge subprocesses inherit this policy. **Before enabling**, verify cgroup BPF enforcement on the actual host, restrict egress independently to the proxy port and verify the [filtering policy below](#youtube-optional). IP filtering alone does not constrain ports or validate destinations behind a proxy. Do not enable this on an unverified host.
 
 ## YouTube (optional)
 

@@ -15,6 +15,7 @@ The build script uses Bun, FFmpeg and the font supplied by the shell to embed th
 In `nix develop` after `bun install --frozen-lockfile`:
 
 ```sh
+nix eval --impure --file tests/module.nix  # NixOS settings, aliases and package override
 cargo test                       # simulated clock, queue, persistence and retries
 bun test                         # clock estimation and rate correction
 bunx tsc --strict --noEmit --skipLibCheck --target esnext --types bun web/*.ts tests/*.ts

@@ -25,12 +25,13 @@ fn space_for(bytes: u64) -> bool {
         .is_ok_and(|available| available.saturating_sub(reserve) >= bytes && available > reserve)
 }
 
-pub fn init() -> Result<()> {
-    if let Ok(mb) = std::env::var("WATCH_RESERVE_MB") {
-        let reserve = mb
-            .parse::<u64>()?
-            .checked_mul(1_000_000)
-            .ok_or("invalid WATCH_RESERVE_MB")?;
+pub fn init(reserve_mb: Option<u64>) -> Result<()> {
+    let override_mb = std::env::var("WATCH_RESERVE_MB")
+        .ok()
+        .map(|v| v.parse::<u64>())
+        .transpose()?;
+    if let Some(mb) = override_mb.or(reserve_mb) {
+        let reserve = mb.checked_mul(1_000_000).ok_or("invalid reserveMB")?;
         let _ = RESERVE.set(reserve);
     }
     fs::create_dir_all(".watch-party/sources")?;

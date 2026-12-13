@@ -29,7 +29,9 @@ await once(proxy,"listening");
 const address=proxy.address();
 assert(address && typeof address!=="string");
 const origin="https://127.0.0.1:"+address.port;
-const env={...process.env,WATCH_ORIGIN:origin,WATCH_SOCKET:socket,WATCH_LIBRARY:undefined,WATCH_YOUTUBE_PROXY:undefined};
+const config=join(dir,"watch-party.json");
+await Bun.write(config,JSON.stringify({maxClients:4,future:{tiers:[1,2]}}));
+const env={...process.env,WATCH_CONFIG:config,WATCH_ORIGIN:origin,WATCH_SOCKET:socket,WATCH_LIBRARY:undefined,WATCH_YOUTUBE_PROXY:undefined};
 function admin(...args:string[]) {
   const result=Bun.spawnSync([binary,...args],{cwd:dir,env});
   assert.equal(result.exitCode,0,result.stderr.toString());
@@ -99,12 +101,12 @@ try {
   assert.equal((await a.request.get(segment,{headers:{Range:"bytes=0-19"}})).status(),206);
   await a.click(".play");
   await a.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
-  // Two active viewers plus 30 idle connections fill the room. Reject the
+  // Two active viewers plus two idle connections fill the room. Reject the
   // next upgrade without stalling the existing viewers or media requests.
   const admitted=await b.evaluate(async()=>{
     const sockets:WebSocket[]=[];
     const outcomes=[];
-    for(let i=0;i<31;i++){
+    for(let i=0;i<3;i++){
       outcomes.push(await new Promise<boolean>(resolve=>{
         const socket=new WebSocket("wss://"+location.host+"/room");
         sockets.push(socket);
@@ -115,7 +117,7 @@ try {
     for(const socket of sockets) socket.close();
     return outcomes.filter(Boolean).length;
   });
-  assert.equal(admitted,30);
+  assert.equal(admitted,2);
   assert.equal((await a.request.get(master)).status(),200);
   assert(admin("access").includes("session 2"));
   admin("revoke-session","1");

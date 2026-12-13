@@ -8,9 +8,16 @@ self: {
   cfg = config.services.watch-party;
   dir = "/var/lib/watch-party";
   socket = "/run/watch-party/http.sock";
-  proxy = cfg.youtubeProxy;
+  format = pkgs.formats.json {};
+  inherit (cfg) settings;
+  proxy = settings.youtubeProxy;
   tls = cfg.nginx;
 in {
+  imports = map (name:
+    lib.mkAliasOptionModule ["services" "watch-party" name]
+    ["services" "watch-party" "settings" name])
+  ["library" "reserveMB" "youtubeProxy"];
+
   options.services.watch-party = {
     enable = mkEnableOption "the private Watch Party room";
     package = mkOption {
@@ -23,31 +30,56 @@ in {
       type = types.strMatching "[a-z0-9][a-z0-9.-]*";
       description = "Canonical DNS name of the HTTPS origin on port 443.";
     };
-    library = mkOption {
-      type = types.nullOr (types.strMatching "/[^%\n]+");
-      default = null;
-      description = "Approved local media directory readable by watch-party, outside its state directory.";
-    };
-    reserveMB = mkOption {
-      type = types.ints.unsigned;
-      default = 1000;
-      description = "Free space reserve for preparation, in decimal megabytes.";
-    };
-    youtubeProxy = mkOption {
-      default = null;
-      description = "Dedicated filtering proxy. Requires enforced cgroup IP filtering. Null disables network access.";
-      type = types.nullOr (types.submodule {
+    settings = mkOption {
+      default = {};
+      description = ''
+        Watch Party JSON configuration. Additional keys are forwarded to the
+        selected package without requiring an updated module. Do not include
+        secrets: the generated file is readable in the Nix store.
+      '';
+      type = types.submodule {
+        freeformType = format.type;
         options = {
-          address = mkOption {
-            type = types.strMatching "[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+";
-            description = "Dedicated IPv4 address; no other services should share this address.";
+          library = mkOption {
+            type = types.nullOr (types.strMatching "/[^%\n]+");
+            default = null;
+            description = "Approved local media directory readable by watch-party, outside its state directory.";
           };
-          port = mkOption {
-            type = types.port;
-            description = "HTTP CONNECT proxy port.";
+          reserveMB = mkOption {
+            type = types.ints.unsigned;
+            default = 1000;
+            description = "Free space reserve for preparation, in decimal megabytes.";
+          };
+          youtubeProxy = mkOption {
+            default = null;
+            description = "Dedicated filtering proxy. Requires enforced cgroup IP filtering. Null disables network access.";
+            type = types.nullOr (types.submodule {
+              freeformType = format.type;
+              options = {
+                address = mkOption {
+                  type = types.strMatching "[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+";
+                  description = "Dedicated IPv4 address; no other services should share this address.";
+                };
+                port = mkOption {
+                  type = types.port;
+                  description = "HTTP CONNECT proxy port.";
+                };
+              };
+            });
+          };
+
+          maxClients = mkOption {
+            type = types.ints.between 1 65535;
+            default = 32;
+            description = "Maximum simultaneous room WebSockets.";
+          };
+          maxTransfers = mkOption {
+            type = types.ints.between 1 65535;
+            default = 24;
+            description = "Maximum simultaneous media responses.";
           };
         };
-      });
+      };
     };
     nginx = {
       enable = mkEnableOption "a TLS-only nginx virtual host with an existing certificate";
@@ -89,10 +121,12 @@ in {
         {
           WATCH_ORIGIN = "https://${cfg.hostName}";
           WATCH_SOCKET = socket;
-          WATCH_RESERVE_MB = toString cfg.reserveMB;
+          WATCH_CONFIG = format.generate "watch-party.json" settings;
+          # Older packages only read the original environment variables.
+          WATCH_RESERVE_MB = toString settings.reserveMB;
         }
-        // optionalAttrs (cfg.library != null) {
-          WATCH_LIBRARY = cfg.library;
+        // optionalAttrs (settings.library != null) {
+          WATCH_LIBRARY = settings.library;
         }
         // optionalAttrs (proxy != null) {
           WATCH_YOUTUBE_PROXY = "http://${proxy.address}:${toString proxy.port}";

@@ -3,6 +3,7 @@ mod ingest;
 mod ladder;
 mod media;
 mod room;
+mod settings;
 mod store;
 mod ui;
 
@@ -263,12 +264,21 @@ async fn main() -> Result<()> {
     };
     let admin = !demo && !args.is_empty();
     // Revocation must work even when a configured media mount is offline.
+    let settings = if admin {
+        settings::Settings::default()
+    } else {
+        settings::Settings::load()?
+    };
     let library = if admin {
         ingest::Library::default()
     } else {
         ingest::Library::open(
-            std::env::var_os("WATCH_LIBRARY").map(Into::into),
-            std::env::var("WATCH_YOUTUBE_PROXY").ok(),
+            std::env::var_os("WATCH_LIBRARY")
+                .map(Into::into)
+                .or_else(|| settings.library.clone()),
+            std::env::var("WATCH_YOUTUBE_PROXY")
+                .ok()
+                .or_else(|| settings.proxy_url()),
         )?
     };
     fs::DirBuilder::new()
@@ -333,7 +343,7 @@ async fn main() -> Result<()> {
         (origin, Listener::Local(listener))
     };
     ingest::configure_workers(!demo, !library.files.is_empty() || library.proxy.is_some())?;
-    ingest::init()?;
+    ingest::init(settings.reserve_mb)?;
     let mut store = Store::open(rusqlite::Connection::open(".watch-party/room.sqlite")?)?;
     store.room.catalog.library = library;
     let sessions = media::Sessions::default();
@@ -349,8 +359,12 @@ async fn main() -> Result<()> {
         start,
         events,
         state,
-        clients: Arc::new(tokio::sync::Semaphore::new(32)),
-        transfers: Arc::new(tokio::sync::Semaphore::new(24)),
+        clients: Arc::new(tokio::sync::Semaphore::new(
+            settings.max_clients.map_or(32, |n| usize::from(n.get())),
+        )),
+        transfers: Arc::new(tokio::sync::Semaphore::new(
+            settings.max_transfers.map_or(24, |n| usize::from(n.get())),
+        )),
     };
     let mut app = Router::new()
         .route("/", get(ui::page))
