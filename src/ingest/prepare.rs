@@ -94,7 +94,7 @@ pub fn run(mut asset: Asset, job: Job, library: &Library) -> std::result::Result
                 }
                 match &asset.source {
                     Source::Local{..}=>"Cannot read this video. Check the library file and format, then add it again.",
-                    Source::Youtube{..}=>"Download failed. Check availability, the filtering proxy and yt-dlp, then retry.",
+                    Source::Youtube{..}=>"Download failed. Check availability and yt-dlp, then retry.",
                 }
             })?;
         }
@@ -163,16 +163,14 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
             }
         }
         Source::Youtube { id } => {
-            if !library.youtube_enabled() {
+            if !library.youtube {
                 return Err("YouTube disabled".into());
             }
-            let proxy = library.proxy.as_deref().unwrap_or("");
             // Only a normalized ID reaches the downloader. Require direct HTTPS
             // tracks so no manifest can hand network fetching to a media decoder.
             let out=run_tool(sandbox::command("yt-dlp",None,Some(tmp.path()))?
-                .env_remove("NO_PROXY").env_remove("no_proxy")
                 .args(["--ignore-config","--no-plugin-dirs","--no-playlist","--no-cache-dir",
-                    "--proxy",proxy,"--socket-timeout","20","--retries","2","--no-simulate",
+                    "--proxy","","--socket-timeout","20","--retries","2","--no-simulate",
                     "--print","after_move:%(title)s","--merge-output-format","mkv",
                     "-f","bv[height<=1080][protocol=https]+ba[protocol=https]/b[height<=1080][protocol=https]",
                     "-o","video.%(ext)s","--"])

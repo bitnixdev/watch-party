@@ -10,13 +10,12 @@ self: {
   socket = "/run/watch-party/http.sock";
   format = pkgs.formats.json {};
   inherit (cfg) settings;
-  proxy = settings.youtubeProxy;
   tls = cfg.nginx;
 in {
   imports = map (name:
     lib.mkAliasOptionModule ["services" "watch-party" name]
     ["services" "watch-party" "settings" name])
-  ["library" "reserveMB" "youtubeProxy"];
+  ["library" "reserveMB"];
 
   options.services.watch-party = {
     enable = mkEnableOption "the private Watch Party room";
@@ -30,6 +29,12 @@ in {
       type = types.strMatching "[a-z0-9][a-z0-9.-]*";
       description = "Canonical DNS name of the HTTPS origin on port 443.";
     };
+    previousHostName = mkOption {
+      type = types.nullOr (types.strMatching "[a-z0-9][a-z0-9.-]*");
+      default = null;
+      description = "Migrate room state from exactly this HTTPS host, invalidating its invitations and sessions.";
+    };
+    managedLibrary = mkEnableOption "provisioning a read-only curated library at /srv/watch-party";
     settings = mkOption {
       default = {};
       description = ''
@@ -50,22 +55,10 @@ in {
             default = 1000;
             description = "Free space reserve for preparation, in decimal megabytes.";
           };
-          youtubeProxy = mkOption {
-            default = null;
-            description = "Dedicated filtering proxy. Requires enforced cgroup IP filtering. Null disables network access.";
-            type = types.nullOr (types.submodule {
-              freeformType = format.type;
-              options = {
-                address = mkOption {
-                  type = types.strMatching "[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+";
-                  description = "Dedicated IPv4 address; no other services should share this address.";
-                };
-                port = mkOption {
-                  type = types.port;
-                  description = "HTTP CONNECT proxy port.";
-                };
-              };
-            });
+          youtube = mkOption {
+            type = types.bool;
+            default = true;
+            description = "Allow direct downloads of supported YouTube videos.";
           };
 
           maxClients = mkOption {
@@ -103,8 +96,8 @@ in {
         message = "Watch Party nginx requires existing certificate and key paths outside the Nix store.";
       }
       {
-        assertion = proxy == null || !(lib.any (prefix: lib.hasPrefix prefix proxy.address) ["0." "127." "169.254."]);
-        message = "Watch Party requires a dedicated, non-loopback filtering proxy address.";
+        assertion = (settings.youtubeProxy or null) == null;
+        message = "Remove youtubeProxy for direct downloads or set settings.youtube = false and remove youtubeProxy to disable downloads.";
       }
     ];
     users.groups.watch-party = {};
@@ -113,7 +106,18 @@ in {
       group = "watch-party";
       home = dir;
     };
-    environment.systemPackages = [cfg.package];
+    services.watch-party.settings.library = mkIf cfg.managedLibrary "/srv/watch-party";
+    systemd.tmpfiles.rules = lib.optional cfg.managedLibrary "d /srv/watch-party 0750 root watch-party -";
+    environment.systemPackages = [
+      cfg.package
+      (pkgs.writeShellScriptBin "watch-party-admin" ''
+        set -eu
+        cd ${dir}
+        if [ "$#" -eq 0 ]; then set -- invite; fi
+        exec ${pkgs.util-linux}/bin/runuser -u watch-party -- ${pkgs.coreutils}/bin/env -i \
+          WATCH_ORIGIN=https://${cfg.hostName} ${lib.getExe cfg.package} "$@"
+      '')
+    ];
     systemd.services.watch-party = {
       description = "Private Watch Party room";
       wantedBy = ["multi-user.target"];
@@ -128,8 +132,8 @@ in {
         // optionalAttrs (settings.library != null) {
           WATCH_LIBRARY = settings.library;
         }
-        // optionalAttrs (proxy != null) {
-          WATCH_YOUTUBE_PROXY = "http://${proxy.address}:${toString proxy.port}";
+        // optionalAttrs (cfg.previousHostName != null) {
+          WATCH_PREVIOUS_ORIGIN = "https://${cfg.previousHostName}";
         };
       serviceConfig = {
         User = "watch-party";
@@ -149,10 +153,8 @@ in {
         ProtectHome = true;
         PrivateDevices = true;
         PrivateTmp = true;
-        PrivateNetwork = proxy == null;
-        IPAddressDeny = "any";
-        IPAddressAllow = lib.optional (proxy != null) proxy.address;
-        RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_NETLINK"];
+        PrivateNetwork = !settings.youtube;
+        RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK"];
         ProtectKernelTunables = true;
         ProtectKernelModules = true;
         ProtectKernelLogs = true;

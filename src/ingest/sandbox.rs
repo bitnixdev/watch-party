@@ -84,8 +84,8 @@ pub fn command(program: &str, source: Option<&Path>, dest: Option<&Path>) -> Res
         path,
     ]);
     if program == "yt-dlp" {
-        // Only this worker inherits the service network, restricted to the
-        // configured proxy address by the deployment's egress policy.
+        // Only the downloader needs host DNS and TLS roots.
+        cmd.args(["--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf"]);
         let cert = "/etc/ssl/certs/ca-certificates.crt";
         cmd.args(["--ro-bind", cert, cert, "--setenv", "SSL_CERT_FILE", cert]);
     } else {

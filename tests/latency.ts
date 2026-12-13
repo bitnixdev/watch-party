@@ -48,7 +48,11 @@ try {
   assert.equal(operations.length,2);
   assert.equal(operations[0],operations[1]);
   await page.click(".join");
+  const settingsTop=()=>page.locator("#settings").evaluate(e=>e.getBoundingClientRect().top);
+  const idleTop=await settingsTop();
   await page.click("#skip");
+  await page.waitForSelector("#pending:not(:empty)");
+  assert.equal(await settingsTop(),idleTop);
   await page.waitForSelector("#skip:enabled");
   await page.waitForSelector("#pending:empty",{state:"attached"});
   assert(dropped);

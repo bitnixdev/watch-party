@@ -31,7 +31,6 @@ try {
   await writeFile(join(library,"Broken.mp4"),"bad input");
   await symlink(file,join(library,"Link.mp4"));
   process.env.WATCH_LIBRARY=library;
-  delete process.env.WATCH_YOUTUBE_PROXY;
   proc=await launch();
   await page.goto(url);
   await page.waitForSelector("#sources:not([hidden])");

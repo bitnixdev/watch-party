@@ -16,16 +16,11 @@ pub enum Source {
 #[derive(Clone, Default)]
 pub struct Library {
     pub files: BTreeMap<String, PathBuf>,
-    pub proxy: Option<String>,
-    pub direct_youtube: bool,
+    pub youtube: bool,
 }
 
 impl Library {
-    pub fn open(
-        root: Option<PathBuf>,
-        proxy: Option<String>,
-        direct_youtube: bool,
-    ) -> crate::store::Result<Self> {
+    pub fn open(root: Option<PathBuf>, youtube: bool) -> crate::store::Result<Self> {
         let mut files = BTreeMap::new();
         if let Some(root) = root {
             let root = root.canonicalize()?;
@@ -57,28 +52,7 @@ impl Library {
                 }
             }
         }
-        if let Some(address) = &proxy {
-            let url = url::Url::parse(address)?;
-            if url.scheme() != "http"
-                || url.host().is_none()
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url.path() != "/"
-                || url.query().is_some()
-                || url.fragment().is_some()
-            {
-                return Err("WATCH_YOUTUBE_PROXY must be a filtering HTTP proxy origin".into());
-            }
-        }
-        Ok(Self {
-            files,
-            proxy,
-            direct_youtube,
-        })
-    }
-
-    pub fn youtube_enabled(&self) -> bool {
-        self.direct_youtube || self.proxy.is_some()
+        Ok(Self { files, youtube })
     }
 
     pub fn resolve(&self, value: &str) -> Option<(String, Asset)> {
@@ -97,7 +71,7 @@ impl Library {
                 ),
             ))
         } else {
-            self.youtube_enabled().then_some(())?;
+            self.youtube.then_some(())?;
             let id = youtube_id(value)?;
             Some((
                 format!("youtube:{id}"),

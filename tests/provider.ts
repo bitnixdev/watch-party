@@ -30,7 +30,6 @@ console.log("A <video> & title");
   process.env.CALLS=calls;
   process.env.SAMPLE=video;
   delete process.env.WATCH_LIBRARY;
-  delete process.env.WATCH_YOUTUBE_PROXY;
   proc=await launch();
   const p=await browser.newPage();
   p.setDefaultTimeout(14000);

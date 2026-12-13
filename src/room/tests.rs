@@ -58,7 +58,7 @@ fn held() -> Room {
 #[test]
 fn pending_media_holds_without_advancing_or_resuming_a_manual_pause() {
     let mut r = playing();
-    r.catalog.library.proxy = Some("http://127.0.0.1:1".into());
+    r.catalog.library.youtube = true;
     act(
         &mut r,
         Enqueue {

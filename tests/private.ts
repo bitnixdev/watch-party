@@ -30,8 +30,8 @@ const address=proxy.address();
 assert(address && typeof address!=="string");
 const origin="https://127.0.0.1:"+address.port;
 const config=join(dir,"watch-party.json");
-await Bun.write(config,JSON.stringify({maxClients:4,future:{tiers:[1,2]}}));
-const env={...process.env,WATCH_CONFIG:config,WATCH_ORIGIN:origin,WATCH_SOCKET:socket,WATCH_LIBRARY:undefined,WATCH_YOUTUBE_PROXY:undefined};
+await Bun.write(config,JSON.stringify({youtube:false,maxClients:4,future:{tiers:[1,2]}}));
+const env={...process.env,WATCH_CONFIG:config,WATCH_ORIGIN:origin,WATCH_SOCKET:socket,WATCH_LIBRARY:undefined};
 function admin(...args:string[]) {
   const result=Bun.spawnSync([binary,...args],{cwd:dir,env});
   assert.equal(result.exitCode,0,result.stderr.toString());
@@ -138,6 +138,26 @@ try {
   await enter(b,replacement);
   admin("revoke-invite","2");
   await b.waitForSelector("text=Open a valid invitation");
+  // A configured move revokes all credentials once, not on every restart.
+  const old=admin("invite");
+  proc.kill(); await proc.exited;
+  const nextOrigin="https://new.example.org";
+  const moved={...env,WATCH_ORIGIN:nextOrigin,WATCH_PREVIOUS_ORIGIN:origin};
+  async function restartMoved() {
+    proc=Bun.spawn([binary],{cwd:dir,env:moved,stdout:"pipe",stderr:"inherit"});
+    for await (const chunk of proc.stdout) if (new TextDecoder().decode(chunk).includes(nextOrigin)) return;
+    throw new Error("Migrated room did not start");
+  }
+  await restartMoved();
+  const movedAdmin=(cmd:string)=>Bun.spawnSync([binary,cmd],{cwd:dir,env:moved});
+  const empty=movedAdmin("access");
+  assert.equal(empty.exitCode,0);
+  assert.equal(empty.stdout.toString(),"");
+  const fresh=movedAdmin("invite").stdout.toString();
+  assert(fresh.startsWith(nextOrigin+"/invite#") && fresh !== old);
+  proc.kill(); await proc.exited;
+  await restartMoved();
+  assert.match(movedAdmin("access").stdout.toString(),/Invite /);
   console.log("HTTPS invitation, cookie, origin, media ownership, revocation, rotation, restart and logout passed");
 } finally {
   await browser.close();
