@@ -6,7 +6,6 @@ pub use prepare::init;
 
 use crate::{ladder::VIDEO, room::Playback};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use source::Source;
 pub use source::{Library, title};
@@ -117,8 +116,8 @@ impl Asset {
             .join(hash(recipe.as_bytes()))
     }
 
-    pub fn summary(&self) -> serde_json::Value {
-        let stage = match self.next() {
+    pub fn stage(&self) -> String {
+        match self.next() {
             _ if self.error.is_some() => "Failed".to_string(),
             Some(Job::Acquire) => match self.source {
                 Source::Youtube { .. } => "Downloading video",
@@ -135,11 +134,16 @@ impl Asset {
             }
             Some(Job::Preview) => "Making previews".into(),
             None => "Ready".into(),
-        };
-        json!({"title":self.title,"duration":self.duration,"stage":stage,"playable":self.playable(),
-            "qualities":self.tracks.iter().filter(|t|t.height>0).map(|t|t.height).collect::<Vec<_>>(),
-            "preview":self.preview,"error":self.error,
-            "steps":if self.duration>0 {Some([self.tracks.len()+usize::from(self.preview),self.plan().len()+1])}else{None}})
+        }
+    }
+
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        (self.duration > 0).then(|| {
+            (
+                self.tracks.len() + usize::from(self.preview),
+                self.plan().len() + 1,
+            )
+        })
     }
 }
 

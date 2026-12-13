@@ -1,17 +1,14 @@
 import { Delivery, type Policy } from "./media";
+import { drawing } from "./drawing";
 import { Clock, correction } from "./sync";
 
-type Entry = {
-  title:string; stage:string; error?:string; duration:number; playable:boolean;
-  preview:boolean; qualities:number[]; steps?:number[];
-};
 type Room = {
-  entries:Record<number,Entry>; recent:number[];
-  queue: number[]; entry: number | null; generation: number; revision: number;
+  current: { title:string; stage:string; error?:string; playable:boolean; preview:boolean } | null;
+  entry: number | null; generation: number; revision: number;
   position: number; playing: boolean;
 };
 type Snapshot = {
-  duration:number; policies:Policy[]; library:{id:string;title:string}[]; youtube:boolean;
+  duration:number; policies:Policy[]; queue:string; sources:string;
   room: Room; anchor: number | null; barrier: number;
   active: number[]; waiting: number[];
 };
@@ -31,9 +28,8 @@ try { previews.checked = localStorage.getItem("previews") === "on"; } catch {}
 previews.onchange = () => {
   try { localStorage.setItem("previews", previews.checked ? "on" : "off"); } catch {}
 };
-function current(s = state) { return s?.room.entries[s.room.entry ?? 0]; }
+function current(s = state) { return s?.room.current; }
 function playable(s = state) { return !!s?.room.entry && (current(s)?.playable ?? true); }
-function title(room: Room, id: number) { return room.entries[id]?.title ?? "Test clip " + id; }
 const join = button(".join");
 const play = button(".play");
 const add = button(".add");
@@ -67,7 +63,20 @@ let active = false;
 let aligning = true;
 let starting = false;
 let scrub: Room | undefined;
-let queueKey = "";
+const ink = drawing(video, send);
+const queueToggle = button("#toggle-queue");
+function showQueue(open: boolean) {
+  document.body.classList.toggle("queue-open", open);
+  queueToggle.setAttribute("aria-expanded", String(open));
+  el("#playlist").hidden = !open;
+}
+queueToggle.onclick = () => showQueue(!!el("#playlist").hidden);
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && joined) {
+    showQueue(false);
+    queueToggle.focus();
+  }
+});
 type Intent = { op: string; data: string; label: string; lastSent: number };
 const pending = new Map<string, Intent>();
 video.muted = true;
@@ -120,6 +129,7 @@ function connect() {
     lastMessage = performance.now();
     const msg = JSON.parse(event.data);
     switch (msg.type) {
+      case "board": case "ink": ink.receive(msg); break;
       case "hello":
         viewer = msg.viewer;
         logout.hidden = !msg.private;
@@ -177,6 +187,7 @@ function receive(next: Snapshot) {
   const previous = state?.policies.find(p=>p.id===quality.value)?.bytes;
   const refresh = !state || changed || JSON.stringify(state.policies)!==JSON.stringify(next.policies);
   const reset = next.room.generation !== state?.room.generation || next.barrier !== state?.barrier;
+  renderQueue(next);
   state = next;
   duration = next.duration;
   seek.max = String(duration);
@@ -289,6 +300,7 @@ join.onclick = () => {
   delivery.remember();
   notice.textContent = "";
   joined = aligning = true;
+  showQueue(false);
   render();
   delivery.attach(target(state),false);
   if (joined) send({ type:"join" });
@@ -339,59 +351,33 @@ sources.onsubmit = event => {
   else command("enqueue",{source:source.value==="youtube" ? url.value.trim() : source.value});
 };
 
-function renderSources(s:Snapshot) {
-  const saved = source.value;
-  const options = s.library.map(item=>new Option(item.title,item.id));
-  if (s.youtube) options.push(new Option("YouTube video","youtube"));
-  for (const id of s.room.recent) options.push(new Option("Recently removed · " + title(s.room,id),"recent:"+id));
-  sources.hidden = options.length===0;
-  source.replaceChildren(...options);
-  if (options.some(o=>o.value===saved)) source.value=saved;
-  url.disabled = url.hidden = source.value !== "youtube";
-  url.required = !url.hidden;
+el("#queue").onclick = event => {
+  const control = (event.target as HTMLElement).closest("button");
+  if (!control) return;
+  const id = Number(control.closest("li")!.dataset.id);
+  const { action, before } = control.dataset;
+  command(action!, action === "move" ? { id, before: Number(before) || null } : { id });
+};
+
+function renderQueue(next: Snapshot) {
+  // Only install changed Bluth fragments. Preserve focus, source choice and
+  // partially entered URLs through unrelated playback updates.
+  if (state?.queue !== next.queue) {
+    const list = el("#queue");
+    list.innerHTML = next.queue;
+    el("#heading").textContent = "Queue (" + list.childElementCount + ")";
+  }
+  if (state?.sources !== next.sources) {
+    const saved = source.value;
+    source.innerHTML = next.sources;
+    sources.hidden = !source.length;
+    if ([...source.options].some(o => o.value === saved)) source.value = saved;
+    source.dispatchEvent(new Event("change"));
+  }
 }
 
 function stamp(ms: number) {
   return Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2,"0");
-}
-
-function renderQueue(room: Room) {
-  const key = JSON.stringify([room.queue, room.entry, room.entries, room.recent, state?.library, state?.youtube]);
-  if (key === queueKey) return;
-  queueKey = key;
-  if (state) renderSources(state);
-  el("#heading").textContent = "Queue (" + room.queue.length + ")";
-  const items = room.queue.map((id, i, queue) => {
-    const li = document.createElement("li");
-    li.dataset.id = String(id);
-    const name = document.createElement("span");
-    const entry=room.entries[id];
-    name.textContent = title(room,id);
-    if (entry) li.className = "asset";
-    const hint = document.createElement("small");
-    if (id === room.entry) li.setAttribute("aria-current", "true");
-    const progress = entry?.steps && entry.stage!=="Ready" ? " ("+entry.steps.join("/")+")" : "";
-    const info = entry ? [entry.duration ? stamp(entry.duration) : "", entry.error || (entry.stage+progress),
-      entry.playable ? (entry.stage === "Ready" ? "" : "Playable · ") + entry.qualities.map(h=>h+"p").join(", ") : ""].filter(Boolean).join(" · ") : "1:00";
-    hint.textContent = (id === room.entry ? "Current · " : "") + info;
-    name.append(hint);
-    li.append(name);
-    function control(label: string, disabled: boolean, click: () => void) {
-      const b = document.createElement("button");
-      b.textContent = label;
-      b.setAttribute("aria-label", label + " " + (entry ? entry.title : "test clip " + id));
-      b.disabled = disabled;
-      b.dataset.unavailable = String(disabled);
-      b.onclick = click;
-      li.append(b);
-    }
-    if (entry?.error) control("Retry",false,()=>command("retry",{id}));
-    control("Up", i === 0, () => command("move", { id, before: queue[i-1] }));
-    control("Down", i === queue.length-1, () => command("move", { id, before: queue[i+2] ?? null }));
-    control("Remove", false, () => command("remove", { id }));
-    return li;
-  });
-  el("#queue").replaceChildren(...items);
 }
 
 function render() {
@@ -424,7 +410,10 @@ function render() {
   resume.hidden = !active || !state?.room.playing || state.anchor !== null || state.waiting.includes(viewer);
   el("#presence").textContent = state ? (joined ? "Viewer " + viewer + " · " : "") + state.active.length + " watching" : "Connecting…";
   const status = el("#status");
-  if (room) renderQueue(room);
+  document.body.classList.toggle("watching", joined);
+  el("#tools").hidden = !joined;
+  if (!joined) showQueue(true);
+  ink.update(video.hidden || quality.value === "audio" || !active ? null : room?.entry ?? null, viewer);
   for (const b of document.querySelectorAll<HTMLButtonElement>("#queue button")) {
     b.disabled = !room || b.dataset.unavailable === "true" || pending.has("entry:" + b.closest("li")!.dataset.id);
   }
@@ -434,13 +423,26 @@ function render() {
   }
   const waiting = state.waiting.map(id => id === viewer ? "you" : "viewer " + id).join(", ");
   const mode = !room.playing ? "Paused" : state.anchor === null ? "Waiting for " + waiting : "Playing";
-  status.textContent = !room.entry ? "Queue empty" : title(room,room.entry) + " · " + (preparing ? current()?.stage : mode);
+  status.textContent = !room.entry ? "Queue empty" : (room.current?.title ?? "Test clip " + room.entry) + " · " + (preparing ? current()?.stage : mode);
 }
 
 for (const event of ["waiting","canplay","seeked","playing","pause","ended","loadedmetadata"]) {
   video.addEventListener(event, () => { sync(); report(); });
 }
 video.onerror = () => { if (joined) exitPlayback("Could not load the clip. Join again to retry."); };
+// Get chrome out of the picture while watching; keep focus and touch accessible.
+let idle: ReturnType<typeof setTimeout>;
+function reveal() {
+  document.body.classList.remove("idle");
+  clearTimeout(idle);
+  idle = setTimeout(() => {
+    if (joined && !video.paused && !video.hidden) document.body.classList.add("idle");
+  }, 3200);
+}
+for (const event of ["pointermove", "pointerdown", "keydown", "focusin"])
+  document.addEventListener(event, reveal);
+video.addEventListener("playing", reveal);
+video.addEventListener("pause", reveal);
 setInterval(sync, 80);
 setInterval(report, 750);
 setInterval(ping, 2000);

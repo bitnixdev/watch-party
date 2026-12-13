@@ -24,6 +24,7 @@ bunx tsc --strict --noEmit --skipLibCheck --target esnext --types bun web/*.ts t
 cargo build
 bun tests/private.ts             # temporary TLS proxy, Chrome, admission, capacity and revocation
 bun tests/demo.ts                # installed Chrome
+bun tests/drawing.ts             # two Chrome viewers, cursor and ink lifetime across viewports
 bun tests/latency.ts             # Chrome, 500 ms simulated round trip
 bun tests/delivery.ts            # Chrome and Playwright WebKit on macOS with native HLS
 bun tests/ingest.ts              # Chrome, generated local clips, reuse, repair and previews

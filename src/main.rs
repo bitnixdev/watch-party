@@ -1,5 +1,6 @@
 mod access;
 mod ingest;
+mod ink;
 mod ladder;
 mod media;
 mod room;
@@ -35,6 +36,10 @@ use tokio::sync::{oneshot, watch};
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Input {
+    Ink {
+        entry: u64,
+        mark: ink::Mark,
+    },
     Join,
     Leave,
     Report(Report),
@@ -67,6 +72,7 @@ struct Service {
     sessions: media::Sessions,
     events: mpsc::SyncSender<Event>,
     state: watch::Receiver<String>,
+    ink: Arc<ink::Ink>,
 }
 
 fn millis(start: Instant) -> u64 {
@@ -76,26 +82,14 @@ fn millis(start: Instant) -> u64 {
 fn snapshot(store: &Store, sessions: &media::Sessions) -> String {
     let r = &store.room;
     let s = &r.state;
-    let recent = s.history.iter().rev().take(12).copied().collect::<Vec<_>>();
-    let entries = s
-        .queue
-        .iter()
-        .chain(&recent)
-        .filter_map(|id| {
-            let key = s.sources.get(id)?;
-            Some((id.to_string(), r.catalog.assets.get(key)?.summary()))
-        })
-        .collect::<serde_json::Map<_, _>>();
     let policies = sessions.publish(s.entry, r.current());
-    let lib = &r.catalog.library;
-    let library = lib
-        .files
-        .iter()
-        .map(|(id, path)| json!({"id":id,"title":ingest::title(path)}))
-        .collect::<Vec<_>>();
-    json!({"type":"state","room":{"queue":s.queue,"generation":s.generation,"entry":s.entry,"position":s.position,
-        "revision":s.revision,"playing":s.playing,"entries":entries,"recent":recent},
-        "library":library,"youtube":lib.youtube,"duration":r.duration(),"policies":policies,
+    let current = r.current().map(|a| {
+        json!({"title":a.title,"stage":a.stage(),"preview":a.preview,
+        "error":a.error,"playable":a.playable()})
+    });
+    json!({"type":"state","room":{"generation":s.generation,"entry":s.entry,"position":s.position,
+        "revision":s.revision,"playing":s.playing,"current":current},
+        "queue":ui::queue(r),"sources":ui::sources(r),"duration":r.duration(),"policies":policies,
         "anchor":r.anchor,"barrier":r.barrier,
            "active":r.active(),"waiting":if r.anchor.is_none() { r.waiting() } else { vec![] }})
     .to_string()
@@ -107,6 +101,7 @@ fn coordinate(
     events: mpsc::Receiver<Event>,
     states: watch::Sender<String>,
     sessions: media::Sessions,
+    ink: Arc<ink::Ink>,
 ) -> Result<()> {
     let mut worker = ingest::Worker::default();
     loop {
@@ -138,7 +133,7 @@ fn coordinate(
                     }
                 }
                 Input::Command(cmd) => command = Some(cmd),
-                Input::Ping { .. } | Input::Policy { .. } => unreachable!(),
+                Input::Ink { .. } | Input::Ping { .. } | Input::Policy { .. } => unreachable!(),
             }
         }
         worker.poll(&mut store.room.catalog, &store.room.state);
@@ -148,6 +143,7 @@ fn coordinate(
             || active != store.room.active()
             || (store.room.anchor.is_none() && waiting != store.room.waiting())
         {
+            ink.sync(store.room.state.entry, store.room.active());
             states.send_replace(snapshot(&store, &sessions));
         }
         if let Some(reply) = reply {
@@ -193,16 +189,38 @@ async fn session(mut socket: WebSocket, mut service: Service, identity: access::
     if !send(&mut socket, hello.to_string()).await {
         return;
     }
+    let mut marks: Option<tokio::sync::broadcast::Receiver<String>> = None;
+    let mut window = Instant::now();
+    let mut marks_sent = 0;
     service.state.mark_changed();
     loop {
         tokio::select! {
             _ = recheck.tick(), if service.access.private() => {
                 if !service.access.active(identity).await {break;}
             }
+            update = async { marks.as_mut().unwrap().recv().await }, if marks.is_some() => {
+                let data = match update {
+                    Ok(data) => data,
+                    Err(_) => {
+                        let (board, fresh) = service.ink.subscribe();
+                        marks = Some(fresh);
+                        board
+                    }
+                };
+                if !send(&mut socket, data).await { break; }
+            }
             changed = service.state.changed() => {
                 if changed.is_err() || !service.access.active(identity).await { break; }
                 let state = service.state.borrow_and_update().clone();
                 if !send(&mut socket,state).await { break; }
+                // Lobby tabs should not download live pointers or retained ink.
+                if !service.ink.active(viewer) {
+                    marks = None;
+                } else if marks.is_none() {
+                    let (board, fresh) = service.ink.subscribe();
+                    marks = Some(fresh);
+                    if !send(&mut socket,board).await { break; }
+                }
             }
             message = socket.recv() => {
                 let Some(Ok(message)) = message else { break };
@@ -211,6 +229,19 @@ async fn session(mut socket: WebSocket, mut service: Service, identity: access::
                     continue;
                 };
                 let Ok(input) = serde_json::from_str::<Input>(&data) else { continue };
+                if let Input::Ink {entry, mark} = input {
+                    // Presence is disposable. Bound fan-out and rely on the
+                    // periodic session recheck rather than querying SQLite per point.
+                    if window.elapsed() >= Duration::from_secs(1) {
+                        window = Instant::now();
+                        marks_sent = 0;
+                    }
+                    if marks_sent < 80 {
+                        service.ink.publish(viewer, entry, mark);
+                        marks_sent += 1;
+                    }
+                    continue;
+                }
                 if !service.access.active(identity).await {break;}
                 if let Input::Policy{id,request,entry} = input {
                     let url=service.sessions.select(viewer,identity,entry,&id,bytes.clone());
@@ -229,8 +260,9 @@ async fn session(mut socket: WebSocket, mut service: Service, identity: access::
                 let Ok(ok) = rx.await else { break };
                 if op.is_some() || !ok {
                     if !service.access.active(identity).await {break;}
-                    // Publish the authoritative result before unlocking this action.
-                    let state = service.state.borrow_and_update().clone();
+                    // Do not consume a pending membership change here: the
+                    // state branch also manages the viewer's ink subscription.
+                    let state = service.state.borrow().clone();
                     if !send(&mut socket,state).await { break; }
                     let ack = json!({"type":"ack","op":op,"ok":ok});
                     if !send(&mut socket,ack.to_string()).await { break; }
@@ -349,13 +381,18 @@ async fn main() -> Result<()> {
     let (events, rx) = mpsc::sync_channel(256);
     let start = Instant::now();
     let media = sessions.clone();
-    let writer = tokio::task::spawn_blocking(move || coordinate(store, start, rx, states, media));
+    let ink = Arc::new(ink::Ink::default());
+    ink.sync(store.room.state.entry, store.room.active());
+    let board = ink.clone();
+    let writer =
+        tokio::task::spawn_blocking(move || coordinate(store, start, rx, states, media, board));
     let service = Service {
         access: access::Access::new(database),
         origin: origin.clone(),
         sessions,
         start,
         events,
+        ink,
         state,
         clients: Arc::new(tokio::sync::Semaphore::new(
             settings.max_clients.map_or(32, |n| usize::from(n.get())),

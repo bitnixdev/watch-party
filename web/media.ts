@@ -1,12 +1,6 @@
 import type Hls from "hls.js";
 
 export type Policy = { id: string; bytes: number };
-export const labels: Record<string,string> = {
-  audio: "Audio only", 144: "Extreme saver · 144p", 240: "Data saver · 240p",
-  360: "Low · 360p", 480: "Standard · 480p", 720: "HD · 720p",
-  1080: "Full HD · 1080p", auto: "Auto · no limit",
-};
-
 export class Delivery {
   private hls?: Hls;
   private source?: string;
@@ -17,20 +11,15 @@ export class Delivery {
   private switchingUntil = 0;
 
   constructor(readonly video: HTMLVideoElement, readonly select: HTMLSelectElement,
-              private error: (message: string) => void) {}
+              private error: (message: string) => void) {
+    let saved = "240";
+    try { saved = localStorage.getItem("quality") || saved; } catch {}
+    select.value = saved;
+    if (!select.value) select.value = "240";
+  }
 
   init(policies: Policy[]) {
     this.policies = policies;
-    // A different tab may have saved a higher ceiling while we were offline.
-    let saved = this.select.value;
-    if (!saved) {
-      try { saved = localStorage.getItem("quality") || "240"; } catch { saved = "240"; }
-    }
-    if (!this.select.options.length) {
-      const ids=["audio","144","240","360","480","720","1080","auto"];
-      this.select.replaceChildren(...ids.map(id => new Option(labels[id],id)));
-      this.select.value = ids.includes(saved) ? saved : "240";
-    }
   }
 
   remember() {

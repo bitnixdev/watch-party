@@ -5,8 +5,8 @@ body {
   --line: #303a41;
   --accent: #85ebc5;
   margin: auto;
-  max-width: 1260px;
-  padding: 0 clamp(16px, 4vw, 60px) 40px;
+  --edge: clamp(16px, 3vw, 48px);
+  padding: 0 var(--edge) 32px;
   font: 16px/1.5 system-ui, sans-serif;
   background: #101519;
   color: var(--ink);
@@ -21,16 +21,12 @@ header, .row { justify-content: space-between; }
 header { flex-wrap:wrap; padding: 24px 0; border-bottom: 1px solid var(--line); margin-bottom: 36px; }
 h1, h2 { font-size: 21px; line-height: 1.2; font-weight: 650; letter-spacing: -.03em; margin: 0; }
 h1::before { content: ""; display: inline-block; width: 13px; height: 16px; border-inline: 5px solid var(--accent); margin-right: 10px; transform: skew(-14deg); }
-main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: clamp(24px, 4vw, 56px); }
-.stage { position: relative; background: #19242c; display: grid; place-items: center; aspect-ratio: 16/9; width: 100%; border-radius: 10px; overflow: hidden; margin-bottom: 20px; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 25vw); gap: clamp(24px, 4vw, 56px); }
+.stage { position: relative; background: #19242c; display: grid; place-items: center; min-height: min(62dvh, 660px); width: 100%; border-radius: 10px; overflow: hidden; margin-bottom: 20px; }
 video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .stage:has(video:not([hidden])) { grid-template-rows: minmax(0, 1fr); }
 #audio { position: absolute; inset: 0; display: grid; place-items: center; background: #19242c; font-size: 24px; color: var(--accent); }
-#settings:not(:empty) { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 22px; }
-#settings #limit { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 18px; }
-#settings label { grid-area: 1/1; }
-#settings select { grid-area: 2/1; margin: 0; }
-#settings #estimate { grid-area: 1/2; margin: 0; }
+
 #usage { font-size: 13px; color: var(--muted); margin: 0; }
 #pending { min-block-size: 1lh; margin: 6px 0; color: var(--accent); }
 time { white-space: nowrap; }
@@ -43,8 +39,9 @@ select { margin-top: 6px; padding: 8px 14px; background: #101519; border-radius:
 body button { font: inherit; font-size: 15px; font-weight: 550; padding: 9px 14px; background: #253139; border-radius: 6px; cursor: pointer; color: var(--ink); border: 0; min-height: 40px; }
 body button:disabled { opacity: .45; cursor: default; }
 body button:hover:not(:disabled) { background: #344550; }
-body button.join, body button.play { background: var(--accent); color: #0c291f; min-width: 94px; }
-body button.join:hover, body button.play:hover { background: #adf6d9; }
+body button.join, body button.play { min-width: 94px; }
+body button.join, body button.play, button[aria-pressed="true"], .watching button[aria-expanded="true"] { background: var(--accent); color: #0c291f; }
+body button.join:hover, body button.play:hover, body button[aria-pressed="true"]:hover:not(:disabled), body button[aria-expanded="true"]:hover:not(:disabled) { background: #adf6d9; }
 body :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 #seek { accent-color: var(--accent); width: 100%; margin: 8px 0 12px; height: 24px; cursor: pointer; }
 .controls { flex-wrap: wrap; justify-content: flex-start; }
@@ -75,17 +72,99 @@ body button.add { width: 100%; background: transparent; border: 1px solid #52616
   body select { font-size: 16px; }
   li button { min-width: 44px; }
 }
-@media (max-width: 650px) {
-  header:has(#logout:not([hidden])) #presence { order:3; flex-basis:100%; }
-  #settings #limit { display: block; }
-  #settings select { margin: 4px 0 8px; width: 100%; }
-  #estimate { text-wrap: balance; }
+
+* { box-sizing: border-box; scrollbar-color: #52616b transparent; accent-color: var(--accent); }
+::selection { background: var(--accent); color: #101519; }
+input { caret-color: var(--accent); }
+#ink { position: absolute; inset: 0; margin: auto; pointer-events: none; }
+#ink.drawing { touch-action: none; pointer-events: auto; cursor: crosshair; }
+#tools { display: flex; gap: 6px; }
+#pending:empty, #notice:empty { display: none; }
+#notice, #pending { margin-bottom: 0; }
+#settings { min-width: 0; }
+#settings label { position: absolute; clip-path: inset(50%); }
+#settings select { max-width: 100%; margin: 0; min-height: 40px; }
+#settings :is(#estimate, #usage) { display: none; }
+#settings:is(:hover, :focus-within) :is(#estimate, #usage) {
+  display: block; position: fixed; right: var(--edge); bottom: 145px; padding: 10px;
+  margin: 0; width: min(100% - 2 * var(--edge), 380px); background: #101519; font-size: 13px;
+}
+#settings:is(:hover, :focus-within) #estimate { bottom: 203px; }
+#status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watching { padding: 0; overflow: hidden; background: black; }
+.watching .stage {
+  position: fixed; inset: 0; min-height: 0; margin: 0; border-radius: 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: black;
+}
+.watching :is(header, footer) {
+  position: fixed; inset-inline: 0; z-index: 2; margin: 0; border: none;
+  padding-inline: var(--edge); transition: opacity 220ms ease-out;
+}
+.watching header {
+  top: 0; padding-block: max(14px, env(safe-area-inset-top)) 28px;
+  background: linear-gradient(#020609f5, #020609b8 68%, transparent);
+}
+.watching footer {
+  bottom: 0; padding-block: 36px max(18px, env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, #020609cd 28%, #020609f5);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px;
+  max-height: 55dvh; overflow-y: auto;
+}
+.watching footer > :is(.row:not(.controls), p) { width: 100%; }
+.watching #pending, .watching #notice { order: -1; }
+.watching .controls { flex: 1 1 auto; }
+.watching #seek { margin: 3px 0 8px; }
+.watching #preview-option { margin: 0; }
+.watching #preview { position: fixed; bottom: 128px; transform: translateX(-50%); }
+.watching #playlist {
+  position: fixed; right: var(--edge); top: 72px; bottom: 140px;
+  width: min(390px, 100% - 2 * var(--edge)); background: #101519;
+  padding: 20px; z-index: 3; overflow-y: auto; box-shadow: 0 16px 40px #0008;
+}
+.watching ol { max-height: none; }
+.watching.idle:not(.queue-open, :has(:focus-visible, #draw[aria-pressed="true"], #notice:not(:empty), #pending:not(:empty), #continue:not([hidden]))) :is(header,footer):not(:hover) {
+  opacity: 0; pointer-events: none;
 }
 @media (max-width: 900px) {
   main { grid-template-columns: minmax(0, 1fr); }
-  header { margin-bottom: 18px; padding: 18px 0; }
-  .stage:has(#gate:not([hidden])) { min-height: 310px; aspect-ratio: auto; }
-  .controls { gap: 6px; }
-  .controls button { padding-inline: 9px; font-size: 14px; }
+  header { margin-bottom: 18px; padding: 16px 0; }
+  .stage { min-height: 300px; }
+  .controls, header { gap: 6px; }
+  .watching button, .controls button { padding-inline: 10px; font-size: 14px; }
   #presence { font-size: 13px; }
+  #estimate { text-wrap: balance; }
+  .watching #preview-option { margin-top: 6px; }
+}
+@media (max-width: 680px) {
+  .watching h1 { font-size: 0; }
+  .watching #presence { margin: 0 auto 0 0; }
+  #tools { order: 3; flex-basis: 100%; }
+  #toggle-queue { margin-left: auto; }
+  .watching #playlist { top: 124px; bottom: 185px; }
+  .watching footer { gap: 6px; }
+  .watching .controls { flex-basis: 100%; }
+  .watching #seek { min-height: 30px; margin: 0; }
+  .watching .play { min-width: 64px; }
+  #mute { min-width: 0; }
+  #settings select { min-height: 38px; font-size: 14px; }
+  #settings { flex: 1; }
+  #settings :is(#usage, #estimate) { transform: translateY(-60px); }
+  #preview-option label { font-size: 12px; }
+  .watching #preview-option { max-width: 42%; }
+  .watching #preview { bottom: 180px; }
+}
+@media (max-height: 500px) {
+  .watching header { padding-block: 4px 12px; }
+  .watching footer { padding-block: 16px 6px; }
+  .watching #playlist { top: 58px; bottom: 10px; }
+  .watching #tools { gap: 3px; }
+  .watching #seek { margin: 0; min-height: 26px; }
+  .watching h1 { display: none; }
+  .watching #presence { margin-right: auto; margin-left: 0; }
+  .watching #tools { order: 0; flex-basis: auto; }
+  .watching #preview-option { margin-top: 0; }
+  .watching #preview-option label { max-width: 90px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .watching :is(header, footer) { transition: none; }
 }

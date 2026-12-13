@@ -18,6 +18,10 @@ From a checkout, use `nix run . -- demo`. The first build generates a timestampe
 2. In one window, choose a data limit, click **Join playback**, then **Play**. Audio starts muted.
 3. Join from the other window a few seconds later. Compare the timecodes, seek in either window, or change quality in just one.
 
+During playback the video fills the viewport. Use **Queue** at the top to manage clips without leaving playback. The bottom controls handle transport, sound and your local data limit.
+
+Turn on **Draw** to share a colored cursor over the video. Drag with a mouse, pen or finger to draw. Marks fade after about two seconds unless **Keep ink** is on when you draw. Kept lines survive reconnects and late joins, not a clip change or server restart. The room keeps the latest 4,096 line segments in memory. **Clear all** erases everyone's marks.
+
 The last viewer leaving pauses the room. Restarting from the same directory restores the queue and position paused. State and cached media live in `.watch-party/`.
 
 **The demo has no authentication and runs media tools without a sandbox.** Use trusted files only. Keep it on loopback and never put it behind a reverse proxy.
@@ -42,7 +46,7 @@ Before deploying, verify sandboxing and network restrictions on your host. Live 
 
 ## Development
 
-Watch Party uses Rust, Axum, Tokio and SQLite. The TypeScript client uses native HLS where available and loads hls.js on demand otherwise.
+Watch Party uses Rust, Axum, Tokio and SQLite. Bluth renders the room, queue, source choices and data limits in Rust. The TypeScript client handles browser events, canvas drawing and playback synchronization. It uses native HLS where available and loads hls.js on demand otherwise.
 
 - [Build and run the tests](docs/development.md)
 - [Design, playback protocol and acceptance criteria](docs/design.md)
