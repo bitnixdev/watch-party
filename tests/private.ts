@@ -66,7 +66,7 @@ try {
   proc=await launch();
   const a=await newPage(),b=await newPage(),guest=await newPage();
   const anon=guest.request;
-  for (const path of ["/","/room","/session","/scripts/client.js","/style.css","/hls/1/1/master.m3u8",
+  for (const path of ["/","/room","/session","/browse/library","/browse/recent","/scripts/client.js","/style.css","/hls/1/1/master.m3u8",
     "/hls/1/1/240/index.m3u8","/hls/1/1/240/init.mp4","/hls/1/1/240/0.m4s",
     "/hls/1/1/audio/0.m4s","/hls/1/1/preview/index.vtt","/hls/1/1/preview/0.jpg"]){
     const result=await anon.get(origin+path,{headers:{Origin:origin,Range:"bytes=0-19"}});
@@ -92,6 +92,8 @@ try {
     assert.equal(page.url(),origin+"/invite");
     await page.click(".enter");
     await page.waitForSelector(".join:enabled");
+    assert(await page.locator("#sources").isHidden());
+    assert(await page.locator("#library").isVisible());
     assert(!urls.some(x=>x.includes(link.split("#")[1])||x.includes("/hls/")));
     const [cookie]=await page.context().cookies();
     assert(cookie.secure && cookie.httpOnly && cookie.sameSite==="Strict" && cookie.name.startsWith("__Host-"));

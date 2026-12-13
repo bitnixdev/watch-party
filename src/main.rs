@@ -45,6 +45,11 @@ enum Input {
     Report(Report),
     #[serde(skip)]
     Recheck(String),
+    #[serde(skip)]
+    Browse {
+        collection: ui::Collection,
+        tx: oneshot::Sender<ui::Listings>,
+    },
     Command(Command),
     Ping {
         sent: f64,
@@ -89,7 +94,7 @@ fn snapshot(store: &Store, sessions: &media::Sessions) -> String {
     });
     json!({"type":"state","room":{"generation":s.generation,"entry":s.entry,"position":s.position,
         "revision":s.revision,"playing":s.playing,"current":current},
-        "queue":ui::queue(r),"sources":ui::sources(r),"duration":r.duration(),"policies":policies,
+        "queue":ui::queue(r),"downloads":r.catalog.library.downloads,"duration":r.duration(),"policies":policies,
         "anchor":r.anchor,"barrier":r.barrier,
            "active":r.active(),"waiting":if r.anchor.is_none() { r.waiting() } else { vec![] }})
     .to_string()
@@ -124,6 +129,9 @@ fn coordinate(
                 Input::Join => store.room.join(viewer, now),
                 Input::Leave => store.room.leave(viewer),
                 Input::Report(r) => store.room.report(viewer, r, now),
+                Input::Browse { collection, tx } => {
+                    let _ = tx.send(collection.entries(&store.room));
+                }
                 Input::Recheck(digest) => {
                     let catalog = &mut store.room.catalog;
                     for (key, asset) in &catalog.assets {
@@ -150,6 +158,25 @@ fn coordinate(
             let _ = reply.send(ok);
         }
     }
+}
+
+// Fetch on demand so a large library or removal history doesn't travel
+// with every playback update. Sort and render outside the room writer.
+async fn browse(
+    State(service): State<Service>,
+    axum::extract::Path(collection): axum::extract::Path<ui::Collection>,
+) -> std::result::Result<axum::response::Html<String>, StatusCode> {
+    let (tx, rx) = oneshot::channel();
+    service
+        .events
+        .try_send(Event {
+            viewer: 0,
+            input: Input::Browse { collection, tx },
+            reply: None,
+        })
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let entries = rx.await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(axum::response::Html(collection.render(entries)))
 }
 
 async fn upgrade(
@@ -427,6 +454,7 @@ async fn main() -> Result<()> {
                 )
             }),
         )
+        .route("/browse/{collection}", get(browse))
         .route("/room", get(upgrade))
         .route("/hls/{viewer}/{version}/{*path}", get(media::serve))
         .route("/session", get(|| async { StatusCode::NO_CONTENT }));

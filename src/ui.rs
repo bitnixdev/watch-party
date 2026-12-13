@@ -10,27 +10,59 @@ fn asset(room: &Room, id: u64) -> Option<&crate::ingest::Asset> {
     room.catalog.assets.get(room.state.sources.get(&id)?)
 }
 
-pub fn sources(room: &Room) -> String {
-    let library = &room.catalog.library;
-    let mut options = library
-        .files
-        .iter()
-        .map(|(id, path)| el::option(value(id.clone()), crate::ingest::title(path)))
-        .collect::<Vec<_>>();
-    if library.downloads {
-        options.push(el::option(
-            value("remote".to_owned()),
-            "Public video link".to_owned(),
-        ));
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Collection {
+    Library,
+    Recent,
+}
+
+pub type Listings = Vec<(String, String)>;
+
+impl Collection {
+    pub fn entries(self, room: &Room) -> Listings {
+        match self {
+            Self::Library => room
+                .catalog
+                .library
+                .files
+                .iter()
+                .map(|(id, path)| (id.clone(), crate::ingest::title(path)))
+                .collect(),
+            Self::Recent => room
+                .state
+                .history
+                .iter()
+                .rev()
+                .map(|&id| {
+                    let title = asset(room, id)
+                        .map_or_else(|| format!("Test clip {id}"), |a| a.title.clone());
+                    (id.to_string(), title)
+                })
+                .collect(),
+        }
     }
-    for &id in room.state.history.iter().rev().take(12) {
-        let title = asset(room, id).map_or_else(|| format!("Test clip {id}"), |a| a.title.clone());
-        options.push(el::option(
-            value(format!("recent:{id}")),
-            format!("Recently removed · {title}"),
-        ));
+
+    pub fn render(self, mut entries: Listings) -> String {
+        let action = match self {
+            Self::Library => {
+                entries.sort_by_cached_key(|(_, title)| title.to_lowercase());
+                "Add"
+            }
+            Self::Recent => "Restore",
+        };
+        let items = entries
+            .into_iter()
+            .map(|(id, title)| {
+                let button = el::button(
+                    (value(id), custom("aria-label", format!("{action} {title}"))),
+                    action,
+                );
+                el::li((), (el::span((), title), button))
+            })
+            .collect::<Vec<_>>();
+        Rendered(&items).string()
     }
-    Rendered(&options).string()
 }
 
 fn details(asset: &crate::ingest::Asset) -> String {
@@ -330,21 +362,47 @@ struct PreviewOption {
 
 #[derive(Element)]
 struct Sources {
-    #[el(label, for = "source")]
+    #[el(label, for = "url")]
     label: &'static str,
-    #[el(select, id = "source")]
-    source: (),
     #[el(
         input,
         id = "url",
         type = "url",
-        placeholder = "YouTube, X, TikTok or other video URL",
-        hidden = true,
+        placeholder = "Paste a video link",
+        required = true,
         bluth::attr::custom("aria-label", "Public video URL (no login required)")
     )]
     url: (),
     #[el(button, id = "enqueue", type = "submit")]
     submit: &'static str,
+}
+
+#[derive(Element)]
+struct Browse {
+    #[el(button, id = "library", bluth::attr::custom("aria-haspopup", "dialog"))]
+    library: &'static str,
+    #[el(button, id = "recent", bluth::attr::custom("aria-haspopup", "dialog"))]
+    recent: &'static str,
+}
+
+#[derive(Element)]
+struct Picker {
+    #[el(h2, id = "picker-title")]
+    title: (),
+    #[el(button, id = "picker-close")]
+    close: &'static str,
+    #[el(
+        input,
+        id = "filter",
+        type = "search",
+        placeholder = "Search by title",
+        bluth::attr::custom("aria-label", "Search by title")
+    )]
+    filter: (),
+    #[el(p, id = "picker-status", role = "status")]
+    status: (),
+    #[el(ul, id = "choices")]
+    choices: (),
 }
 
 #[derive(Element)]
@@ -355,6 +413,14 @@ struct Queue {
     list: (),
     #[el(form, id = "sources", hidden = true)]
     sources: Sources,
+    #[el(div, class = "browse")]
+    browse: Browse,
+    #[el(
+        dialog,
+        id = "picker",
+        bluth::attr::custom("aria-labelledby", "picker-title")
+    )]
+    picker: Picker,
     #[el]
     add: Button,
 }
@@ -458,9 +524,19 @@ pub async fn page() -> impl IntoResponse {
         list: (),
         sources: Sources {
             label: "Add to queue",
-            source: (),
             url: (),
             submit: "Add",
+        },
+        browse: Browse {
+            library: "Library",
+            recent: "Recently removed",
+        },
+        picker: Picker {
+            title: (),
+            close: "Close",
+            filter: (),
+            status: (),
+            choices: (),
         },
         add: button("add", "Add test clip"),
     };

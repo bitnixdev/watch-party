@@ -21,9 +21,9 @@ page.on("pageerror",e=>console.error(e.message));
 page.on("websocket",ws=>ws.on("framereceived",({payload})=>assert(!payload.toString().includes(dir))));
 let proc:Awaited<ReturnType<typeof launch>>|undefined;
 async function add(name:string) {
-  await page.selectOption("#source",{label:name});
-  await page.click("#enqueue");
-  await page.waitForSelector("#enqueue:enabled");
+  await page.click("#library");
+  await page.getByRole("dialog",{name:"Library"}).getByRole("button",{name:"Add " + name,exact:true}).click();
+  await page.waitForSelector("#library:enabled");
 }
 try {
   await mkdir(library);
@@ -34,7 +34,20 @@ try {
   proc=await launch();
   await page.goto(url);
   await page.waitForSelector("#sources:not([hidden])");
-  assert.equal(await page.locator("#source option").count(),3);
+  assert.equal(await page.locator("#source").count(),0);
+  await page.fill("#url","https://youtu.be/abcdefgh-_0");
+  await page.click("#recent");
+  await page.waitForSelector("#picker-status:has-text('No videos removed yet')");
+  await page.keyboard.press("Escape");
+  await page.click("#library");
+  await page.waitForSelector("#filter:enabled");
+  assert.deepEqual(await page.locator("#choices span").allTextContents(),["Broken","Motion"]);
+  await page.fill("#filter","missing");
+  await page.waitForSelector("#picker-status:has-text('No matching videos')");
+  await page.fill("#filter","MOT");
+  assert.deepEqual(await page.locator("#choices li:visible span").allTextContents(),["Motion"]);
+  await page.click("#picker-close");
+  assert.equal(await page.inputValue("#url"),"https://youtu.be/abcdefgh-_0");
   await add("Motion");
   await add("Motion");
   await page.waitForFunction(()=>document.querySelectorAll("li.asset").length===2);
@@ -64,11 +77,20 @@ try {
   await page.waitForFunction(()=>performance.getEntriesByType("resource").some(e=>e.name.endsWith("/preview/0.jpg")));
   await page.locator("#seek").dispatchEvent("change");
   await page.waitForFunction(()=>document.querySelector("video")!.currentTime>6);
+  await page.click("#toggle-queue");
+  await page.click("#library");
+  await page.waitForSelector("#filter:enabled");
+  await page.keyboard.press("Escape");
+  assert(await page.locator("#picker").isHidden());
+  assert(await page.locator("#playlist").isVisible());
   await page.click("#leave");
   await page.locator('[aria-label="Remove Motion"]').first().click();
   await page.locator('[aria-label="Remove Motion"]').first().click();
-  await add("Motion");
+  await page.click("#recent");
+  const recent = page.getByRole("dialog",{name:"Recently removed"});
+  await recent.getByRole("button",{name:"Restore Motion"}).first().click();
   await page.waitForSelector("li.asset:has-text('Ready')");
+  assert.equal(await page.inputValue("#url"),"https://youtu.be/abcdefgh-_0");
   assert.equal((await stat(join(folder,init[0]))).mtimeMs,originalTime);
   assert((await stat(file)).isFile());
   await generate(7);

@@ -28,7 +28,7 @@ The last viewer leaving pauses the room. Restarting from the same directory rest
 
 ## Add your own videos
 
-Choose **Public video link** under **Add to queue** and paste an HTTPS link to a public post on YouTube, X/Twitter, TikTok, Instagram, Reddit or another [supported site](docs/operations.md#public-video-links). Watch Party uses yt-dlp without account cookies. Use videos you have permission to download. To add local files instead, point the server at a library:
+Under **Add to queue**, paste an HTTPS link to a public post on YouTube, X/Twitter, TikTok, Instagram, Reddit or another [supported site](docs/operations.md#public-video-links). Watch Party uses yt-dlp without account cookies. Use videos you have permission to download. To add local files instead, point the server at a library:
 
 ```sh
 WATCH_LIBRARY=/absolute/path/to/videos nix run github:bitnixdev/watch-party -- demo
@@ -36,7 +36,9 @@ WATCH_LIBRARY=/absolute/path/to/videos nix run github:bitnixdev/watch-party -- d
 
 Keep the working directory outside the library. At startup, Watch Party lists MP4, M4V, MOV, MKV, WebM and AVI files directly inside the approved directory. It ignores symlinks and subdirectories.
 
-Choose a video under **Add to queue** and click **Add**. Playback can start once audio and the first video quality are ready. Higher qualities and optional scrubbing previews follow in the background. The default video ceiling is 240p. Choose **Auto** for uncapped playback.
+Open **Library** to search local videos by title and click **Add**. Open **Recently removed** to search the removal history, newest first, and click **Restore** to append a video to the queue. Neither dialog changes the link you’re typing.
+
+Playback can start once audio and the first video quality are ready. Higher qualities and optional scrubbing previews follow in the background. The default video ceiling is 240p. Choose **Auto** for uncapped playback.
 
 The library is read-only. Watch Party stores a private copy of each queued source and reuses prepared media. **Removing a queue entry does not reclaim disk space.** Automatic eviction is not implemented.
 

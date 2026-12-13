@@ -53,10 +53,36 @@ li span { margin-right: auto; font-weight: 550; overflow-wrap: anywhere; }
 li.asset { flex-wrap: wrap; }
 li.asset span { flex-basis: 100%; }
 li.asset small { margin-top: 4px; font-weight: normal; }
-#sources { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin: 20px 0 12px; }
-#sources label, #url { grid-column: 1/-1; }
-#sources select { min-width: 0; margin: 0; }
-#url { grid-row: 2; border: 1px solid #5a6972; border-radius: 6px; padding: 9px; }
+#sources { display: grid; align-items: stretch; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin: 20px 0 12px; }
+#sources label { grid-column: 1/-1; }
+#url, #filter {
+  min-width: 0; width: 100%; font: inherit; padding: 9px 12px;
+  border: 1px solid #5a6972; border-radius: 6px; background: #101519; color: var(--ink);
+}
+#url::placeholder, #filter::placeholder { color: var(--muted); }
+.browse { display: flex; gap: 8px; margin: 12px 0; }
+.browse button { flex: 1 0 auto; font-size: 14px; padding-inline: 9px; }
+#picker {
+  width: min(540px, 100% - 24px); max-height: min(80dvh, 680px);
+  padding: clamp(16px, 3vw, 26px); color: var(--ink); background: #151e24;
+  border: 1px solid #40505b; border-radius: 12px; box-shadow: 0 18px 64px #0008;
+}
+#picker[open] {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr); align-items: center; gap: 12px;
+}
+#picker::backdrop { background: rgb(0 5 9 / 75%); }
+#picker-close { color: var(--muted); background: transparent; }
+#picker-close:hover { color: var(--ink); background: #253139; }
+#filter, #picker-status, #choices { grid-column: 1/-1; }
+#picker-status { color: var(--muted); margin: 12px 0; text-align: center; }
+#picker-status:empty, #choices:not(:has(li:not([hidden]))) { display: none; }
+#choices { grid-row: 3; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; align-self: stretch; }
+#choices li { gap: 12px; padding: 10px 0; }
+#choices li:first-child { border: 0; }
+#choices button { padding-inline: 16px; background: #253139; color: var(--accent); }
+#choices button:hover { background: #344550; }
+body:has(#picker[open]) { overflow: hidden; }
 #enqueue { color: #0c291f; background: var(--accent); }
 #enqueue:hover:not(:disabled) { background: #adf6d9; }
 section { position: relative; min-width: 0; }

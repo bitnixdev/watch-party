@@ -8,7 +8,7 @@ type Room = {
   position: number; playing: boolean;
 };
 type Snapshot = {
-  duration:number; policies:Policy[]; queue:string; sources:string;
+  duration:number; policies:Policy[]; queue:string; downloads:boolean;
   room: Room; anchor: number | null; barrier: number;
   active: number[]; waiting: number[];
 };
@@ -20,7 +20,10 @@ const seek = el<HTMLInputElement>("#seek");
 const quality = el<HTMLSelectElement>("#quality");
 const notice = el("#notice");
 const sources = el<HTMLFormElement>("#sources");
-const source = el<HTMLSelectElement>("#source");
+const picker = el<HTMLDialogElement>("#picker");
+const filter = el<HTMLInputElement>("#filter");
+const choices = el("#choices");
+const pickerStatus = el("#picker-status");
 const url = el<HTMLInputElement>("#url");
 const preview = el("#preview");
 const previews = el<HTMLInputElement>("#previews");
@@ -72,12 +75,12 @@ function showQueue(open: boolean) {
 }
 queueToggle.onclick = () => showQueue(!!el("#playlist").hidden);
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && joined) {
+  if (e.key === "Escape" && joined && !picker.open) {
     showQueue(false);
     queueToggle.focus();
   }
 });
-type Intent = { op: string; data: string; label: string; lastSent: number };
+type Intent = { op: string; data: string; label: string; link?: string; lastSent: number };
 const pending = new Map<string, Intent>();
 video.muted = true;
 video.preservesPitch = true;
@@ -106,10 +109,11 @@ function command(action: string, args: { source?:string; id?:number; before?:num
   const op = crypto.randomUUID();
   const data = JSON.stringify({ type:"command", op, entry:room.entry, generation:room.generation, action, ...args });
   const label = action === "seek" ? "seek to " + stamp(args.position!) : action;
-  const intent = { op, data, label, lastSent:0 };
+  const intent: Intent = { op, data, label, lastSent:0 };
   pending.set(key, intent);
   transmit(intent);
   render();
+  return intent;
 }
 
 setInterval(() => {
@@ -151,15 +155,16 @@ function connect() {
         clock.observe(msg.sent, msg.now, performance.now());
         break;
       case "ack": {
-        let enqueue = false;
+        let link: string | undefined;
         for (const [key,intent] of pending) {
           if (intent.op === msg.op) {
-            enqueue = intent.label === "enqueue";
+            link = intent.link;
             pending.delete(key);
           }
         }
         render();
-        if (!msg.ok) notice.textContent = enqueue && source.value === "remote"
+        if (msg.ok && link && url.value.trim() === link) url.value = "";
+        if (!msg.ok) notice.textContent = link
           ? "Could not add this link. Use the full HTTPS address of a single public video or post."
           : "Could not apply this change. Check the source or queue and try again.";
         break;
@@ -348,15 +353,66 @@ seek.onchange = () => {
 };
 seek.onpointercancel = () => { scrub = undefined; preview.hidden = true; };
 
-source.onchange = () => {
-  url.disabled = url.hidden = source.value !== "remote";
-  url.required = !url.hidden;
-};
 sources.onsubmit = event => {
   event.preventDefault();
-  if (source.value.startsWith("recent:")) command("restore",{id:Number(source.value.slice(7))});
-  else command("enqueue",{source:source.value==="remote" ? url.value.trim() : source.value});
+  const link = url.value.trim();
+  const intent = command("enqueue", {source:link});
+  if (intent) intent.link = link;
 };
+
+function filterChoices() {
+  const query = filter.value.trim().toLowerCase();
+  let matches = 0;
+  for (const item of choices.querySelectorAll("li")) {
+    item.hidden = !item.querySelector("span")!.textContent.toLowerCase().includes(query);
+    if (!item.hidden) matches++;
+  }
+  pickerStatus.textContent = matches ? "" : "No matching videos.";
+}
+filter.oninput = filterChoices;
+
+let pickerRequest: AbortController | undefined;
+picker.onclose = () => {
+  if (!picker.open) pickerRequest?.abort();
+};
+
+async function browse(kind: "library" | "recent") {
+  pickerRequest?.abort();
+  const request = pickerRequest = new AbortController();
+  el("#picker-title").textContent = button("#" + kind).textContent;
+  pickerStatus.textContent = "Loading…";
+  choices.replaceChildren();
+  filter.value = "";
+  filter.disabled = true;
+  picker.showModal();
+  try {
+    const response = await fetch("/browse/" + kind, {signal:request.signal, redirect:"error"});
+    if (!response.ok) throw new Error();
+    const html = await response.text();
+    if (request.signal.aborted || !picker.open) return;
+    choices.innerHTML = html;
+    if (!choices.childElementCount) {
+      pickerStatus.textContent = kind === "library" ? "No videos in the library." : "No videos removed yet.";
+      return;
+    }
+    pickerStatus.textContent = "";
+    filter.disabled = false;
+    if (matchMedia("(pointer: fine)").matches) filter.focus();
+  } catch {
+    if (!request.signal.aborted) pickerStatus.textContent = "Could not load videos. Close and try again.";
+    return;
+  }
+  choices.onclick = event => {
+    const item = (event.target as HTMLElement).closest("button");
+    if (!item || !state || pending.has("add")) return;
+    if (kind === "library") command("enqueue", {source:item.value});
+    else command("restore", {id:Number(item.value)});
+    picker.close();
+  };
+}
+button("#library").onclick = () => browse("library");
+button("#recent").onclick = () => browse("recent");
+button("#picker-close").onclick = () => picker.close();
 
 el("#queue").onclick = event => {
   const control = (event.target as HTMLElement).closest("button");
@@ -367,19 +423,11 @@ el("#queue").onclick = event => {
 };
 
 function renderQueue(next: Snapshot) {
-  // Only install changed Bluth fragments. Preserve focus, source choice and
-  // partially entered URLs through unrelated playback updates.
+  sources.hidden = !next.downloads;
   if (state?.queue !== next.queue) {
     const list = el("#queue");
     list.innerHTML = next.queue;
     el("#heading").textContent = "Queue (" + list.childElementCount + ")";
-  }
-  if (state?.sources !== next.sources) {
-    const saved = source.value;
-    source.innerHTML = next.sources;
-    sources.hidden = !source.length;
-    if ([...source.options].some(o => o.value === saved)) source.value = saved;
-    source.dispatchEvent(new Event("change"));
   }
 }
 
@@ -413,7 +461,8 @@ function render() {
   resume.disabled = pending.has("transport");
   play.textContent = room?.playing ? "Pause" : room?.position === duration ? "Replay" : "Play";
   mute.hidden = leave.hidden = !joined;
-  add.disabled = button("#enqueue").disabled = !state || pending.has("add");
+  add.disabled = button("#enqueue").disabled = button("#library").disabled = button("#recent").disabled = !state || pending.has("add");
+  if (!state && picker.open) picker.close();
   resume.hidden = !active || !state?.room.playing || state.anchor !== null || state.waiting.includes(viewer);
   el("#presence").textContent = state ? (joined ? "Viewer " + viewer + " · " : "") + state.active.length + " watching" : "Connecting…";
   const status = el("#status");

@@ -35,7 +35,6 @@ console.log("A <video> & title");
   p.setDefaultTimeout(14000);
   await p.goto(url);
   async function enqueue(source:string) {
-    await p.selectOption("#source",{label:"Public video link"});
     await p.fill("#url",source);
     await p.click("#enqueue");
     await p.waitForSelector("#enqueue:enabled");
@@ -43,7 +42,9 @@ console.log("A <video> & title");
   await enqueue("https://example.com/watch?v=abcdefgh-_0");
   assert.equal(await p.locator("#queue li").count(),1);
   assert.match(await p.innerText("#notice"), /single public video/);
+  assert.equal(await p.inputValue("#url"),"https://example.com/watch?v=abcdefgh-_0");
   await enqueue("https://youtu.be/abcdefgh-_0?t=10");
+  assert.equal(await p.inputValue("#url"),"");
   await enqueue("https://www.youtube.com/watch?v=abcdefgh-_0&list=ignored");
   await p.waitForFunction(()=>document.querySelectorAll("li.asset").length===2 &&
     Array.from(document.querySelectorAll("li.asset")).every(e=>e.textContent!.includes("Ready")));
