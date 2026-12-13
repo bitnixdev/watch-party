@@ -45,8 +45,9 @@ try {
   await b.click(".play");
   await b.waitForSelector("#notice:not(:empty)");
   assert(await b.evaluate(() => !document.querySelector("video")!.muted));
-  await b.click(".play");
+  await b.click("#start-playback");
   await b.waitForFunction(()=>!document.querySelector("video")!.paused);
+  assert(await b.isHidden("#start-playback"));
   assert.equal(await b.getAttribute("#mute","aria-pressed"),"true");
   await a.mouse.move(50,60);
   await a.waitForFunction(() => Number(getComputedStyle(document.querySelector("footer")!).opacity) < 0.3);

@@ -514,6 +514,13 @@ struct Stage {
     #[el(span, id = "audio", hidden = true)]
     #[default("Audio only")]
     audio: &'static str,
+    #[el(
+        button,
+        id = "start-playback",
+        hidden = true,
+        bluth::attr::custom("aria-label", "Start playback")
+    )]
+    start_playback: Icon,
     #[el(div, id = "loading", hidden = true)]
     loading: Loading,
 }
@@ -736,6 +743,7 @@ pub async fn page() -> impl IntoResponse {
                 clear: "Clear all",
             },
             audio: "Audio only",
+            start_playback: icon("M6 4L20 12 6 20Z"),
             loading: Loading {
                 destination: (),
                 progress: (),

@@ -61,6 +61,7 @@ function joinRoom() { send({type:"join",name}); }
 function current(s = state) { return s?.room.current; }
 function playable(s = state) { return !!s?.room.entry && (current(s)?.playable ?? true); }
 const play = button(".play");
+const startPlayback = button("#start-playback");
 const add = button(".add");
 const skip = button("#skip");
 const mute = button("#mute");
@@ -525,7 +526,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden && matchMedia("(pointer: coarse)").matches) suspend();
   else restore();
 });
-play.onclick = () => {
+startPlayback.onclick = play.onclick = () => {
   const catchUp = !playbackEnabled && state?.room.playing;
   playbackEnabled = true;
   if (joined && catchUp) {
@@ -766,6 +767,7 @@ function render() {
   const playing = playbackEnabled && joined && (toggle && toggle.entry === room?.entry ? toggle.desired : !!room?.playing);
   // A blocked Play must settle before retrying, or the retry toggles it to Pause.
   play.disabled = empty || (joined ? !active : !stopped || !delivery.available) || (!!transport && (!toggle || !playbackEnabled));
+  startPlayback.hidden = video.hidden || playbackEnabled || play.disabled;
   seek.disabled = !joined || play.disabled || preparing || !delivery.available;
   // Block seeks during a toggle without flashing the native disabled track.
   seek.inert = !!toggle;

@@ -75,8 +75,9 @@ try {
   await b.waitForSelector('.play:enabled[aria-pressed="false"]');
   await b.waitForFunction(() => document.querySelector("video")!.readyState >= 2);
   assert(await b.evaluate(() => document.querySelector("video")!.paused));
-  await b.click(".play");
+  await b.click("#start-playback");
   await at(b,1,true);
+  assert(await b.isHidden("#start-playback"));
   assert(await b.evaluate(() => !document.querySelector("video")!.muted));
   assert.equal(await b.textContent("#playback-toast"), "");
   await Bun.sleep(1200);
@@ -122,7 +123,13 @@ try {
   await b.click(".play");
   await at(a,1,true);
   assert.equal(await a.textContent("#playback-toast"), "Jamie pressed play");
+  // A track change before this page's first Play must still offer local join.
+  await b.reload();
+  await identify(b, "Jamie");
+  await b.waitForSelector("#start-playback");
   await a.click("#skip");
+  await at(b,3,false);
+  await b.click("#start-playback");
   await Promise.all(pages.map(p => at(p,3,true)));
   assert.equal(await a.textContent("#playback-toast"), "");
   assert(await a.isVisible("#status"));

@@ -44,6 +44,13 @@ video { display: block; width: 100%; height: 100%; object-fit: contain; }
 #ink { position: absolute; inset: 0; margin: auto; pointer-events: none; }
 #ink.drawing { touch-action: none; pointer-events: auto; cursor: crosshair; }
 #audio { position: absolute; inset: 0; display: grid; place-items: center; background: #19242c; font-size: 24px; color: var(--accent); }
+#start-playback {
+  position: absolute; inset: 0; margin: auto; width: 64px; height: 64px;
+  display: grid; place-items: center; padding: 0; border: 2px solid #0b1813;
+}
+#start-playback svg { width: 32px; height: 32px; fill: currentColor; }
+#ink.drawing ~ #start-playback, #start-playback:has(+ #loading:not([hidden])) { display: none; }
+#audio:has(+ #start-playback:not([hidden])) { padding-bottom: 120px; }
 #loading {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
   pointer-events: none; width: min(270px, 92%); padding: 14px 18px;
@@ -85,8 +92,8 @@ time, #viewer-count { font-size: 13px; white-space: nowrap; }
 .bar #skip.busy { opacity: 1; }
 .bar button[aria-pressed=false] path + path, .bar button[aria-pressed=true] path:first-child:not(:only-child) { display: none; }
 .bar :is(.play,#skip) svg { fill: currentColor; stroke-width: 1.4; }
-.bar button.play { border-radius: 50%; color: #0b1813; background: var(--accent); }
-.bar button.play:hover:not(:disabled) { background: #b5ffe2; }
+.bar button.play, #start-playback { border-radius: 50%; color: #0b1813; background: var(--accent); }
+.bar button.play:hover:not(:disabled), #start-playback:hover { background: #b5ffe2; }
 .bar #draw[aria-pressed=true], .bar [aria-expanded=true], footer:has(#settings:popover-open) #viewer-count {
   color: var(--accent); background: #1b3831;
 }
