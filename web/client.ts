@@ -57,6 +57,9 @@ logout.onclick = async () => {
 };
 
 let ws: WebSocket;
+type ViewerStats = {rtt:number; lag:number|null; generation:number; anchor:number|null};
+let stats: Record<number,ViewerStats> = {};
+let rtt: number | undefined;
 let clock = new Clock();
 let viewer: number, duration: number;
 let sentBytes = 0;
@@ -132,7 +135,17 @@ setInterval(() => {
   for (const intent of pending.values()) if (now - intent.lastSent > 3000) transmit(intent);
 }, 500);
 
-function ping() { send({ type: "ping", sent: performance.now() }); }
+const settings = el("#settings");
+function ping() {
+  send({ type:"ping", sent:performance.now(), timing:settings.matches(":popover-open") });
+}
+settings.addEventListener("toggle", () => {
+  stats = {};
+  if (settings.matches(":popover-open")) {
+    renderStats();
+    ping();
+  }
+});
 
 function connect() {
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/room");
@@ -154,10 +167,15 @@ function connect() {
         if (delivery.accept(msg.id,msg.url)) startWatching();
         render();
         break;
-      case "pong":
+      case "pong": {
+        const received = performance.now();
         sentBytes = msg.bytes;
-        clock.observe(msg.sent, msg.now, performance.now());
+        clock.observe(msg.sent, msg.now, received);
+        rtt = Math.round(received - msg.sent);
+        if (msg.stats) stats = msg.stats;
+        renderStats();
         break;
+      }
       case "ack": {
         let link: string | undefined;
         for (const [key,intent] of pending) {
@@ -192,6 +210,8 @@ function connect() {
     joined = active = false;
     aligning = true;
     clock = new Clock();
+    stats = {};
+    rtt = undefined;
     delivery.reset();
     render();
     if (signingOut) return;
@@ -243,6 +263,33 @@ function target(s: Snapshot) {
   const now = clock.now(performance.now());
   const elapsed = now === null || s.anchor === null ? 0 : Math.max(0, now - s.anchor);
   return Math.min(duration, s.room.position + elapsed);
+}
+
+function sample(): ViewerStats | undefined {
+  if (!state || rtt === undefined || !active || !joined) return;
+  const lag = delivery.available && video.readyState >= 2 && !video.seeking && !aligning
+    ? Math.round(target(state) - video.currentTime * 1000) : null;
+  return {rtt,lag,generation:state.room.generation,anchor:state.anchor};
+}
+
+function renderStats() {
+  if (!settings.matches(":popover-open")) return;
+  const table = el<HTMLTableElement>("#viewer-stats");
+  table.hidden = !state?.active.length;
+  const body = table.tBodies[0];
+  body.replaceChildren();
+  if (!state) return;
+  for (const id of state.active) {
+    const row = body.insertRow();
+    const self = id === viewer;
+    const name = state.names[id];
+    row.insertCell().textContent = self ? (name ? name + " (you)" : "You") : name || "Viewer " + id;
+    const reading = self ? sample() : stats[id];
+    row.insertCell().textContent = reading ? reading.rtt + " ms" : "—";
+    const lag = reading?.generation === state.room.generation && reading.anchor === state.anchor
+      ? reading.lag : null;
+    row.insertCell().textContent = lag === null ? "—" : Math.abs(lag) + " ms" + (lag < 0 ? " ahead" : "");
+  }
 }
 
 function ahead() {
@@ -360,7 +407,7 @@ document.addEventListener("visibilitychange", () => {
   else restore();
 });
 leave.onclick = () => {
-  el("#settings").hidePopover();
+  settings.hidePopover();
   exitPlayback();
 };
 play.onclick = () => {
@@ -600,6 +647,7 @@ function render() {
   const presence = el("#presence");
   presence.textContent = state ? state.active.length + " watching" : "Connecting…";
   presence.title = state?.active.map(id=>state!.names[id] || "Viewer "+id).join(", ") ?? "";
+  renderStats();
   const status = el("#status");
   document.body.classList.toggle("watching", joined);
 
@@ -644,7 +692,7 @@ window.addEventListener("pageshow",reveal);
 for (const event of ["playing","pause","ended","waiting","error","emptied"])
   video.addEventListener(event,reveal);
 setInterval(sync, 80);
-setInterval(() => { if (joined && active) send({type:"report"}); }, 2000);
+setInterval(() => { if (joined && active) send({type:"report", stats:sample()}); }, 2000);
 setInterval(ping, 2000);
 render();
 connect();

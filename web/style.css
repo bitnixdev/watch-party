@@ -93,9 +93,15 @@ time { font-size: 13px; white-space: nowrap; }
 #settings {
   position: fixed; inset: auto var(--edge) calc(var(--size,40px) + 24px) auto; margin: 0;
   background: #162027; color: var(--ink); border: 1px solid #35434b;
-  border-radius: 12px; padding: 18px; width: min(330px, 92vw); max-height: 76dvh;
+  border-radius: 12px; padding: 18px; width: min(390px, 94vw); max-height: 76dvh; overflow: auto;
 }
 #settings p, #presence { font-size: 13px; color: var(--muted); margin: 6px 0 12px; display: block; }
+#viewer-stats { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 16px; }
+#viewer-stats :is(th,td) { padding: 6px 0 6px 8px; text-align: right; white-space: nowrap; }
+#viewer-stats th { color: var(--muted); font-weight: 500; }
+#viewer-stats td { border-top: 1px solid var(--line); }
+#viewer-stats :first-child:is(td,th) { text-align: left; padding-left: 0; white-space: normal; overflow-wrap: anywhere; }
+#viewer-stats td:last-child { white-space: normal; }
 #display-name { width: 100%; font: inherit; color: inherit; padding: 8px; margin-top: 6px; background: #0d1419; border: 1px solid #52616b; border-radius: 6px; }
 #logout { background: transparent; }
 #preview {

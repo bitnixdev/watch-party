@@ -22,6 +22,7 @@ use room::Command;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
+    collections::BTreeMap,
     fs,
     sync::{
         Arc,
@@ -32,6 +33,17 @@ use std::{
 };
 use store::{Result, Store};
 use tokio::sync::{oneshot, watch};
+
+// Per-connection observations only. Never feed these back into playback.
+#[derive(Deserialize, serde::Serialize)]
+struct ViewerStats {
+    rtt: u32,
+    lag: Option<i32>,
+    generation: u64,
+    anchor: Option<u64>,
+}
+
+type Stats = BTreeMap<u64, ViewerStats>;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -50,7 +62,10 @@ enum Input {
         name: String,
     },
     Leave,
-    Report,
+    Report {
+        // Malformed optional telemetry must not invalidate the heartbeat.
+        stats: Option<serde_json::Value>,
+    },
     #[serde(skip)]
     Recheck(String),
     #[serde(skip)]
@@ -66,6 +81,8 @@ enum Input {
     Command(Command),
     Ping {
         sent: f64,
+        #[serde(default)]
+        timing: bool,
     },
     Policy {
         id: String,
@@ -90,6 +107,7 @@ struct Service {
     sessions: media::Sessions,
     events: mpsc::SyncSender<Event>,
     state: watch::Receiver<String>,
+    stats: watch::Receiver<Stats>,
     ink: Arc<ink::Ink>,
 }
 
@@ -117,6 +135,7 @@ fn coordinate(
     start: Instant,
     events: mpsc::Receiver<Event>,
     states: watch::Sender<String>,
+    stats: watch::Sender<Stats>,
     sessions: media::Sessions,
     ink: Arc<ink::Ink>,
 ) -> Result<()> {
@@ -144,7 +163,17 @@ fn coordinate(
                 }
                 Input::Rename { name } => renamed = store.room.rename(viewer, &name),
                 Input::Leave => store.room.leave(viewer),
-                Input::Report => store.room.heartbeat(viewer, now),
+                Input::Report { stats: sample } => {
+                    store.room.heartbeat(viewer, now);
+                    if let Some(sample) = sample
+                        && active.contains(&viewer)
+                        && let Ok(sample) = serde_json::from_value::<ViewerStats>(sample)
+                    {
+                        stats.send_modify(|all| {
+                            all.insert(viewer, sample);
+                        });
+                    }
+                }
                 Input::Lookup { link, tx } => {
                     let _ = tx.send(store.room.catalog.lookup(&link));
                 }
@@ -166,8 +195,12 @@ fn coordinate(
         worker.poll(&mut store.room.catalog, &store.room.state);
         let ok = store.update(now, viewer, command)?;
         // An idle clock tick or heartbeat shouldn't serialize the whole queue.
-        if revision != store.room.state.revision || renamed || active != store.room.active() {
-            ink.sync(store.room.state.entry, store.room.active());
+        let current = store.room.active();
+        if active != current {
+            stats.send_modify(|all| all.retain(|id, _| current.contains(id)));
+        }
+        if revision != store.room.state.revision || renamed || active != current {
+            ink.sync(store.room.state.entry, current);
             states.send_replace(snapshot(&store, &sessions));
         }
         if let Some(reply) = reply {
@@ -330,8 +363,11 @@ async fn session(mut socket: WebSocket, mut service: Service, identity: access::
                     if !send(&mut socket,policy.to_string()).await {break;}
                     continue;
                 }
-                if let Input::Ping{sent} = input {
-                    let pong = json!({"type":"pong","sent":sent,"now":millis(service.start),"bytes":bytes.load(Ordering::Relaxed)});
+                if let Input::Ping{sent,timing} = input {
+                    let mut pong = json!({"type":"pong","sent":sent,"now":millis(service.start),"bytes":bytes.load(Ordering::Relaxed)});
+                    if timing {
+                        pong["stats"] = json!(&*service.stats.borrow());
+                    }
                     if !send(&mut socket,pong.to_string()).await { break; }
                     continue;
                 }
@@ -459,14 +495,16 @@ async fn main() -> Result<()> {
     store.room.catalog.library = library;
     let sessions = media::Sessions::default();
     let (states, state) = watch::channel(snapshot(&store, &sessions));
+    let (samples, stats) = watch::channel(Stats::new());
     let (events, rx) = mpsc::sync_channel(256);
     let start = Instant::now();
     let media = sessions.clone();
     let ink = Arc::new(ink::Ink::default());
     ink.sync(store.room.state.entry, store.room.active());
     let board = ink.clone();
-    let writer =
-        tokio::task::spawn_blocking(move || coordinate(store, start, rx, states, media, board));
+    let writer = tokio::task::spawn_blocking(move || {
+        coordinate(store, start, rx, states, samples, media, board)
+    });
     let service = Service {
         access: access::Access::new(database),
         origin: origin.clone(),
@@ -475,6 +513,7 @@ async fn main() -> Result<()> {
         events,
         ink,
         state,
+        stats,
         clients: Arc::new(tokio::sync::Semaphore::new(
             settings.max_clients.map_or(32, |n| usize::from(n.get())),
         )),

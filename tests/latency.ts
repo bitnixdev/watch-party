@@ -37,6 +37,30 @@ try {
   });
   await page.goto(url);
   await page.waitForSelector(".play:enabled");
+  // A second viewer sees the delayed connection, not its own RTT twice.
+  const peer = await browser.newPage({viewport:{width:390,height:844}});
+  await peer.goto(url);
+  await page.click("#more");
+  await page.fill("#display-name","Robin");
+  await page.press("#display-name","Enter");
+  await page.waitForFunction(()=>document.querySelector("video")!.readyState>=2);
+  // Simulate a decoder presenting 125 ms ahead of a paused room at zero.
+  await page.evaluate(()=>Object.defineProperty(document.querySelector("video")!,"currentTime",
+    {configurable:true,get:()=>0.125,set:()=>{}}));
+  await peer.click("#more");
+  for (const [p,label] of [[page,"Robin (you)"],[peer,"Robin"]] as const) {
+    await p.waitForFunction(name=>{
+      const rows=Array.from(document.querySelectorAll<HTMLTableRowElement>("#viewer-stats tbody tr"));
+      const cells=rows.find(row=>row.cells[0].textContent===name)?.cells;
+      return rows.length===2 && cells && parseInt(cells[1].textContent!)>=480 &&
+        cells[2].textContent==="125 ms ahead";
+    },label,{timeout:10000});
+  }
+  assert((await peer.innerText("#viewer-stats")).includes("You"));
+  await peer.close();
+  await page.waitForFunction(()=>document.querySelectorAll("#viewer-stats tbody tr").length===1);
+  await page.evaluate(()=>Reflect.deleteProperty(document.querySelector("video")!,"currentTime"));
+  await page.keyboard.press("Escape");
   await page.click("#toggle-queue");
   await page.evaluate(() => {
     const add = document.querySelector<HTMLButtonElement>(".add")!;

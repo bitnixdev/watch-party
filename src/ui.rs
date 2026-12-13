@@ -413,6 +413,25 @@ struct Quality {
 }
 
 #[derive(Element)]
+#[el(tr)]
+struct StatHeadings {
+    #[el(th, scope = "col")]
+    name: &'static str,
+    #[el(th, scope = "col", title = "Round trip to the room server")]
+    latency: &'static str,
+    #[el(th, scope = "col", title = "Playback relative to the room clock")]
+    lag: &'static str,
+}
+
+#[derive(Element)]
+struct ViewerTable {
+    #[el(thead)]
+    head: StatHeadings,
+    #[el(tbody)]
+    body: (),
+}
+
+#[derive(Element)]
 struct Settings {
     #[el(label, for = "display-name")]
     label: &'static str,
@@ -431,6 +450,12 @@ struct Settings {
     name: (),
     #[el(span, id = "presence")]
     presence: &'static str,
+    #[el(
+        table,
+        id = "viewer-stats",
+        bluth::attr::custom("aria-label", "Viewer timing")
+    )]
+    stats: ViewerTable,
     #[el(p, id = "estimate")]
     estimate: (),
     #[el(p, id = "usage")]
@@ -631,6 +656,14 @@ pub async fn page() -> impl IntoResponse {
                 label: "Display name",
                 name: (),
                 presence: "Connecting…",
+                stats: ViewerTable {
+                    head: StatHeadings {
+                        name: "Viewer",
+                        latency: "Latency",
+                        lag: "Playback lag",
+                    },
+                    body: (),
+                },
                 estimate: (),
                 usage: (),
                 leave: "Leave playback",
