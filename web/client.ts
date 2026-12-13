@@ -92,7 +92,8 @@ document.addEventListener("keydown", e => {
 });
 type Intent = { seekTo?: number; op: string; data: string; playback?: {entry: Room["entry"]; sent:boolean; desired:boolean}; link?: string; lastSent: number };
 const pending = new Map<string, Intent>();
-let autoplayMuted = false;
+// A room snapshot is not a local gesture. Unlock playback once per page.
+let playbackEnabled = false;
 video.preservesPitch = true;
 let policyRequest = 0;
 
@@ -294,7 +295,7 @@ function target(s: Snapshot) {
 
 function sample(): ViewerStats | undefined {
   if (!state || rtt === undefined || !active || !joined) return;
-  const lag = delivery.available && video.readyState >= 2 && !video.seeking && !aligning
+  const lag = (playbackEnabled || !state.room.playing) && delivery.available && video.readyState >= 2 && !video.seeking && !aligning
     ? Math.round(target(state) - video.currentTime * 1000) : null;
   return {rtt,lag,generation:state.room.generation,anchor:state.anchor};
 }
@@ -331,16 +332,12 @@ function ahead() {
 function startVideo() {
   if (starting) return;
   starting = true;
-  const audible = !video.muted;
   video.play().catch(error => {
-    if (error.name !== "NotAllowedError" || !joined || !audible) throw error;
-    // A viewer joining mid-play may not have interacted with the page yet.
-    if (!video.muted) autoplayMuted = video.muted = true;
-    updateMute();
-    return video.play();
-  }).catch(error => {
-    if (error.name !== "AbortError" && joined)
-      exitPlayback("Playback was blocked. Press Play to retry.");
+    if (!joined || error.name === "AbortError") return;
+    if (error.name !== "NotAllowedError") return exitPlayback("Playback was blocked. Press Play to retry.");
+    playbackEnabled = false;
+    notice.textContent = "Playback was blocked. Press Play to retry.";
+    render();
   }).finally(() => { starting = false; });
 }
 
@@ -412,6 +409,10 @@ function sync() {
   const intent = pending.get("transport")?.playback;
   const optimistic = intent?.entry === room.entry && intent.desired !== room.playing;
   const running = optimistic ? intent.desired : anchor !== null && now >= anchor;
+  if (!playbackEnabled && (room.playing || running)) {
+    clearWaiting();
+    return;
+  }
   feedback(seekTo ?? position, seekTo !== undefined, running);
   if (optimistic) {
     if (running && video.paused && !video.ended) startVideo();
@@ -510,9 +511,16 @@ leave.onclick = () => {
   exitPlayback();
 };
 play.onclick = () => {
-  if (autoplayMuted && (!joined || !state?.room.playing)) {
-    autoplayMuted = video.muted = false;
-    updateMute();
+  const catchUp = !playbackEnabled && state?.room.playing;
+  playbackEnabled = true;
+  if (joined && catchUp) {
+    // Join the moving clock without sending a shared pause or play.
+    notice.textContent = "";
+    aligning = true;
+    render();
+    sync();
+    if (state?.anchor != null && video.src && video.paused) startVideo();
+    return;
   }
   if (joined) {
     const toggle = pending.get("transport")?.playback;
@@ -544,7 +552,6 @@ add.onclick = () => command("add");
 const volume = el<HTMLInputElement>("#volume");
 let lastVolume = 1;
 mute.onclick = () => {
-  autoplayMuted = false;
   if (!video.volume) {
     video.volume = lastVolume;
     video.muted = false;
@@ -552,7 +559,6 @@ mute.onclick = () => {
   updateMute();
 };
 volume.oninput = () => {
-  autoplayMuted = false;
   video.volume = volume.valueAsNumber;
   video.muted = !video.volume;
   updateMute();
@@ -704,7 +710,10 @@ el("#queue").onclick = event => {
   const id = Number(control.closest("li")!.dataset.id);
   const { action, before } = control.dataset;
   if (action === "play_entry") {
-    if (command(active ? "play_entry" : "select_entry",{id})) showQueue(false);
+    if (command(active ? "play_entry" : "select_entry",{id})) {
+      if (active) playbackEnabled = true;
+      showQueue(false);
+    }
     return;
   }
   command(action!, action === "move" ? { id, before: Number(before) || null } : { id });
@@ -739,8 +748,9 @@ function render() {
   play.hidden = !joined && !stopped;
   const transport = pending.get("transport");
   const toggle = transport?.playback;
-  const playing = joined && (toggle && toggle.entry === room?.entry ? toggle.desired : !!room?.playing);
-  play.disabled = empty || (joined ? !active : !delivery.available) || (!!transport && !toggle);
+  const playing = playbackEnabled && joined && (toggle && toggle.entry === room?.entry ? toggle.desired : !!room?.playing);
+  // A blocked Play must settle before retrying, or the retry toggles it to Pause.
+  play.disabled = empty || (joined ? !active : !delivery.available) || (!!transport && (!toggle || !playbackEnabled));
   seek.disabled = !joined || play.disabled || preparing || !delivery.available;
   // Block seeks during a toggle without flashing the native disabled track.
   seek.inert = !!toggle;

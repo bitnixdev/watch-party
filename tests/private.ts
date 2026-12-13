@@ -123,8 +123,10 @@ try {
   await a.click(".play");
   await a.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
   await b.selectOption("#quality","144");
+  await b.click(".play");
   await b.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
   await b.reload();
+  await b.click(".play");
   await b.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
   assert.equal(await b.inputValue("#quality"),"144");
   assert(await b.locator("#playlist").isHidden());

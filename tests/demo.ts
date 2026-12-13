@@ -65,7 +65,12 @@ try {
   await at(a,1,true);
   await Bun.sleep(2000);
   await b.goto(url);
+  await b.waitForSelector('.play:enabled[aria-pressed="false"]');
+  await b.waitForFunction(() => document.querySelector("video")!.readyState >= 2);
+  assert(await b.evaluate(() => document.querySelector("video")!.paused));
+  await b.click(".play");
   await at(b,1,true);
+  assert(await b.evaluate(() => !document.querySelector("video")!.muted));
   assert.equal(await b.textContent("#playback-toast"), "");
   await Bun.sleep(1200);
   assert((await position(b)) > 2);

@@ -45,7 +45,7 @@ Persist the ordered queue, current entry, playback generation, desired playing/p
 
 ### Synchronization and buffering
 
-1. Open the player directly. Try sound first, retry muted only when browser autoplay policy requires it, and provide a Play fallback if both attempts are blocked.
+1. Open the player directly. Require Play once per page load, even when the room is already playing. If the browser blocks playback, offer a retry instead of muting.
 2. Start the shared clock immediately on Play when the source is playable. Never wait for individual viewer buffers. Heartbeats expire after 10 seconds; pause when no viewers remain. A manual pause during source preparation must survive completion.
 3. While playing, ignore drift under ~100 ms. If more than 250 ms behind with at least 250 ms buffered past the target, seek directly there. After a corrective seek, allow three seconds to resume and raise the buffered seek threshold to 600 ms for the first 12 seconds. Otherwise, for drift of 100 ms or more, hold a steady 2–5% rate correction until within 50 ms of the target. Behind speeds up; ahead slows down. Return to 1× when aligned. Audible native HLS stays at 1× because changing rate can restart audio. Allow 350 ms to resume on buffered forward corrections; correct overshoot beyond 250 ms after the cooldown. Avoid acceleration when nearly out of buffer. For larger drift, explicit seeks or reconnects, seek once to the target and wait for readiness. Suppress corrective seeks until the prior seek settles and the decoder has data. Recovery may discard downloaded segments after a long stall.
 

@@ -25,27 +25,27 @@ async function painted(page: Page, expected: boolean) {
 try {
   const a = await browser.newPage();
   const b = await browser.newPage({viewport:{width:390,height:844}});
-  // Simulate an autoplay-restricted peer joining without a gesture.
-  await b.addInitScript(() => {
-    const play = HTMLMediaElement.prototype.play;
-    let blocked = false;
-    HTMLMediaElement.prototype.play = function() {
-      if (!this.muted && !blocked) {
-        blocked = true;
-        return Promise.reject(new DOMException("Gesture required","NotAllowedError"));
-      }
-      return play.call(this);
+  await Promise.all([join(a),join(b)]);
+  // A blocked first attempt should allow an audible retry, not force mute.
+  await b.evaluate(() => {
+    const video = document.querySelector("video")!;
+    video.play = () => {
+      Reflect.deleteProperty(video,"play");
+      return Promise.reject(new DOMException("Gesture required","NotAllowedError"));
     };
   });
-  await Promise.all([join(a),join(b)]);
   assert.equal(await a.getAttribute("#mute","aria-pressed"),"true");
   await a.click("#mute");
   assert.equal(await a.getAttribute("#mute","aria-pressed"),"false");
   await a.click("#mute");
   await a.click(".play");
-  await b.waitForFunction(()=>document.querySelector("video")!.muted && !document.querySelector("video")!.paused);
-  assert(await a.locator("video").evaluate(v=>!(v as HTMLVideoElement).muted));
-  await b.click("#mute");
+  await b.waitForSelector("#playback-toast:not(:empty)");
+  assert(await b.evaluate(() => document.querySelector("video")!.paused));
+  await b.click(".play");
+  await b.waitForSelector("#notice:not(:empty)");
+  assert(await b.evaluate(() => !document.querySelector("video")!.muted));
+  await b.click(".play");
+  await b.waitForFunction(()=>!document.querySelector("video")!.paused);
   assert.equal(await b.getAttribute("#mute","aria-pressed"),"true");
   await a.mouse.move(50,60);
   await a.waitForFunction(() => Number(getComputedStyle(document.querySelector("footer")!).opacity) < 0.3);
@@ -112,6 +112,7 @@ try {
   await a.click("#toggle-queue");
   await a.click('[data-id="1"] [data-action="play_entry"]');
   await b.waitForSelector("#status:has-text('Test clip 1')");
+  await b.click(".play");
   await b.waitForSelector('.play[aria-pressed="true"]');
   await b.waitForFunction(()=>document.querySelector("video")!.currentTime > .3);
   await b.mouse.click(15,15);

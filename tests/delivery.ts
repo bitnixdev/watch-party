@@ -61,7 +61,9 @@ try {
     assert.equal(await p.inputValue("#quality"),p===slow ? "240" : "auto");
   }));
   await fast.tap(".play");
-  await Promise.all([playing(slow,false),playing(fast,false)]);
+  await playing(fast,false);
+  await slow.tap(".play");
+  await playing(slow,false);
   await Bun.sleep(2000);
   assert(await slow.locator("video").evaluate(v=>(v as HTMLVideoElement).currentSrc.startsWith("blob:")));
   assert(await fast.locator("video").evaluate(v=>(v as HTMLVideoElement).currentSrc.endsWith(".m3u8")));
@@ -83,6 +85,7 @@ try {
   await fast.addInitScript(()=>Object.defineProperty(navigator,"connection",{value:{saveData:true}}));
   const reloadAt=b.requests.length;
   await fast.reload();
+  await fast.tap(".play");
   await playing(fast,true);
   assert.equal(await fast.inputValue("#quality"),"audio");
   check(b.requests.slice(reloadAt),0);
@@ -119,6 +122,7 @@ try {
   await fast.reload();
   await fast.waitForSelector(".play:enabled");
   assert.equal(await fast.inputValue("#quality"),"144");
+  await fast.tap(".play");
   await playing(fast,false);
   console.log("Touch layout, saved ceiling, cap enforcement and local quality switching passed");
 } finally {
