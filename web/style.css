@@ -106,8 +106,7 @@ time, #viewer-count { font-size: 13px; white-space: nowrap; }
 #notice:empty, .bar:has(#notice:not(:empty)) #status { display: none; }
 #limit { margin-left: auto; display: flex; flex: none; }
 #limit label { position: absolute; clip-path: inset(50%); }
-#quality { min-height: 32px; max-width: 200px; font-size: 14px; padding: 5px 8px; background: #19242c; }
-.watching #quality { width: 100px; }
+#quality { min-height: 32px; min-width: 9.5em; font-size: 14px; padding: 5px 8px; background: #19242c; }
 #keep-label { display: flex; align-items: center; gap: 6px; height: var(--size); cursor: pointer; color: var(--ink); white-space: nowrap; }
 #keep {
   appearance: none; margin: 0; width: 32px; height: 18px; border: 0; border-radius: 12px; cursor: pointer;
@@ -211,7 +210,6 @@ body:has(#picker[open]) { overflow: hidden; }
   footer { --edge: 10px; }
   .bar { gap: 2px; }
   #volume { display: none; }
-  #quality { max-width: 155px; }
 }
 @media (max-width: 800px) {
   #playlist { grid-column: 1 / -1; width: 100%; z-index: 2; padding: 16px; }
@@ -227,8 +225,11 @@ body:has(#picker[open]) { overflow: hidden; }
   footer { --size: 40px; --edge: 6px; }
   time, #viewer-count { font-size: 11px; }
   .bar button, #keep-label { font-size: 12px; padding-inline: 3px; }
-  #quality { max-width: 144px; padding-inline: 4px; font-size: 13px; }
-  .watching #quality { width: clamp(74px, 22vw, 98px); }
+  #quality { padding-inline: 4px; font-size: 13px; }
+  .bar button:has(svg):not(.play) { flex-shrink: 1; min-width: 28px; }
+}
+@media (max-width: 380px) {
+  .bar { gap: 0; }
 }
 @media (max-width: 420px) {
   #clear, #clear-mine { width: 46px; line-height: 1.1; }

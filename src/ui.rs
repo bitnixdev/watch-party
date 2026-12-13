@@ -735,7 +735,7 @@ pub async fn page() -> impl IntoResponse {
                         ("480", "480p"),
                         ("720", "720p"),
                         ("1080", "1080p"),
-                        ("auto", "Auto · no limit"),
+                        ("auto", "Auto"),
                     ]
                     .into_iter()
                     .map(|(id, label)| Quality { id, label })

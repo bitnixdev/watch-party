@@ -11,6 +11,14 @@ export class Delivery {
 
   constructor(readonly video: HTMLVideoElement, readonly select: HTMLSelectElement,
               private error: (message: string) => void) {
+    const auto = select.querySelector<HTMLOptionElement>('option[value="auto"]')!;
+    const updateQuality = () => {
+      const height = select.value === "auto" && video.videoHeight;
+      auto.text = height ? `Auto (${height}p)` : "Auto";
+    };
+    for (const event of ["loadedmetadata", "resize", "emptied"])
+      video.addEventListener(event, updateQuality);
+
     let saved = "";
     try { saved = localStorage.getItem("quality") || saved; } catch {}
     select.value = saved;

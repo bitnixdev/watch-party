@@ -69,10 +69,15 @@ try {
   const firstVideo = a.requests.find(path=>/\/\d+\/\d+\.m4s$/.test(path));
   assert(firstVideo?.includes("/144/"), "hls.js should start on the lowest rendition");
   check(b.requests,1080);
+  await fast.waitForFunction(() => {
+    const height = document.querySelector("video")!.videoHeight;
+    return document.querySelector("#quality option:checked")!.textContent === `Auto (${height}p)`;
+  });
   assert(a.bytes()>0 && b.bytes()>0);
   console.log("Served HLS bytes at last ping: Chrome",a.bytes(),"WebKit",b.bytes());
   await fast.selectOption("#quality","audio");
   await playing(fast,true);
+  assert.equal(await fast.textContent('#quality option[value="auto"]'),"Auto");
   // Even with Data Saver enabled, a saved audio-only choice must take
   // precedence before the first request, not just after a player switch.
   await fast.addInitScript(()=>Object.defineProperty(navigator,"connection",{value:{saveData:true}}));
