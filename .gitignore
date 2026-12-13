@@ -3,3 +3,5 @@
 /.chips
 /Taskfile.yml
 /target/
+/.watch-party/
+/node_modules/

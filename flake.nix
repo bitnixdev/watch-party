@@ -1,5 +1,5 @@
 {
-  description = "Watch Party development environment";
+  description = "Watch Party service and development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -22,8 +22,14 @@
           overlays = [rust-overlay.overlays.default];
         }));
   in {
+    packages = forSystems (pkgs: {
+      default = pkgs.callPackage ./nix/packages {};
+    });
     devShells = forSystems (pkgs: {
       default = pkgs.callPackage ./nix/devShells {};
     });
+    overlays.default = final: _: {
+      watch-party = self.packages.${final.stdenv.hostPlatform.system}.default;
+    };
   };
 }
