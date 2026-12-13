@@ -40,6 +40,10 @@ try {
   // A second viewer sees the delayed connection, not its own RTT twice.
   const peer = await browser.newPage({viewport:{width:390,height:844}});
   await peer.goto(url);
+  await peer.waitForSelector('footer #viewer-count[aria-label="2 watching"]');
+  assert.equal(await peer.innerText("#viewer-count"),"2");
+  assert(await peer.locator("footer").evaluate(footer =>
+    footer.scrollWidth <= footer.clientWidth && footer.querySelector("#seek")!.clientWidth >= 80));
   await page.click("#more");
   await page.fill("#display-name","Robin");
   await page.press("#display-name","Enter");
@@ -61,6 +65,8 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll("#viewer-stats tbody tr").length===1);
   await page.evaluate(()=>Reflect.deleteProperty(document.querySelector("video")!,"currentTime"));
   await page.keyboard.press("Escape");
+  await page.waitForSelector('footer #viewer-count[aria-label="1 watching"]');
+  assert.equal(await page.innerText("#viewer-count"),"1");
   await page.click("#toggle-queue");
   await page.evaluate(() => {
     const add = document.querySelector<HTMLButtonElement>(".add")!;

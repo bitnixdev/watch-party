@@ -366,6 +366,14 @@ struct Player {
 }
 
 #[derive(Element)]
+struct ViewerCount {
+    #[el]
+    eye: Icon,
+    #[el(span)]
+    count: (),
+}
+
+#[derive(Element)]
 struct Transport {
     #[el(
         input,
@@ -381,6 +389,8 @@ struct Transport {
     preview: (),
     #[el(time, id = "time")]
     time: (),
+    #[el(span, id = "viewer-count", role = "img", hidden = true)]
+    viewers: ViewerCount,
     #[el(div, class = "bar")]
     bar: Bar,
     #[el(div, id = "settings", bluth::attr::custom("popover", "auto"))]
@@ -667,6 +677,12 @@ pub async fn page() -> impl IntoResponse {
             seek: (),
             preview: (),
             time: (),
+            viewers: ViewerCount {
+                eye: icon(
+                    "M2 12Q6 4 12 4T22 12Q18 20 12 20T2 12Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z",
+                ),
+                count: (),
+            },
             bar: Bar {
                 play: Icon {
                     resting: Glyph::new("M6 4L20 12 6 20Z"),

@@ -673,6 +673,12 @@ function render() {
   const presence = el("#presence");
   presence.textContent = state ? state.active.length + " watching" : "Connecting…";
   presence.title = state?.active.map(id=>state!.names[id] || "Viewer "+id).join(", ") ?? "";
+  const viewers = el("#viewer-count");
+  viewers.hidden = !state;
+  if (state) {
+    viewers.ariaLabel = viewers.title = presence.textContent;
+    viewers.querySelector("span")!.textContent = String(state.active.length);
+  }
   renderStats();
   const status = el("#status");
   document.body.classList.toggle("watching", joined);
