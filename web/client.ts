@@ -16,7 +16,7 @@ type Snapshot = {
 
 const el = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const button = (selector: string) => el<HTMLButtonElement>(selector);
-const video = el<HTMLVideoElement>("video");
+const video = el<HTMLVideoElement & {webkitEnterFullscreen?: () => void}>("video");
 const seek = el<HTMLInputElement>("#seek");
 const quality = button("#quality");
 const notice = el("#notice");
@@ -82,6 +82,31 @@ let lastCatchUp = -Infinity;
 let starting = false;
 let scrub: Room | undefined;
 const ink = drawing(video, send, () => showQueue(false));
+const fullscreen = button("#fullscreen");
+const pageFullscreen = document.fullscreenEnabled;
+const fullscreenError = "Fullscreen unavailable. Try again during playback.";
+function updateFullscreen() {
+  const expanded = !!document.fullscreenElement;
+  fullscreen.hidden = !pageFullscreen && !video.webkitEnterFullscreen;
+  fullscreen.disabled = !pageFullscreen && (!!video.hidden || !playbackEnabled || !video.readyState || quality.value === "audio");
+  fullscreen.ariaPressed = String(expanded);
+  fullscreen.title = expanded ? "Exit fullscreen" : "Enter fullscreen";
+}
+document.addEventListener("fullscreenchange", updateFullscreen);
+video.addEventListener("loadedmetadata", updateFullscreen);
+video.addEventListener("emptied", updateFullscreen);
+fullscreen.onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if (pageFullscreen) await document.documentElement.requestFullscreen({navigationUI:"hide"});
+    // iPhone only exposes native video fullscreen. Its own close control exits.
+    else video.webkitEnterFullscreen?.();
+    if (notice.textContent === fullscreenError) notice.textContent = "";
+  } catch {
+    notice.textContent = fullscreenError;
+  }
+};
+
 const queueToggle = button("#toggle-queue");
 function showQueue(open: boolean) {
   if (open) ink.disable();
@@ -769,6 +794,7 @@ function render() {
   const preparing = !empty && (!playable() || unavailable);
   const ended = joined && !!state && finished(state);
   video.hidden = !joined || empty || preparing || ended;
+  updateFullscreen();
   el("#prompt").hidden = !video.hidden;
   if (video.hidden || !active || !delivery.available) clearWaiting();
   el("#prompt").textContent = !room ? "Connecting…" : empty ? "Open the playlist to add a video" :

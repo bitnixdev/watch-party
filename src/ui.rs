@@ -322,6 +322,14 @@ struct Tools {
         bluth::attr::custom("aria-expanded", "false")
     )]
     queue: Icon,
+    #[el(
+        button,
+        id = "fullscreen",
+        hidden = true,
+        bluth::attr::custom("aria-label", "Fullscreen"),
+        bluth::attr::custom("aria-pressed", "false")
+    )]
+    fullscreen: Icon,
 }
 
 #[derive(Element)]
@@ -784,6 +792,10 @@ pub async fn page() -> impl IntoResponse {
                 tools: Tools {
                     draw: icon("M4 16L16 4Q18 2 20 4T20 8L8 20L3 21ZM14 6L18 10"),
                     queue: icon("M3 5H21M3 12H11M3 19H11M16 10L22 15L16 20Z"),
+                    fullscreen: Icon {
+                        resting: Glyph::new("M9 4H4V9M15 4H20V9M4 15V20H9M20 15V20H15"),
+                        pressed: Some(Glyph::new("M4 9H9V4M20 9H15V4M9 20V15H4M15 20V15H20")),
+                    },
                 },
             },
             qualities: [

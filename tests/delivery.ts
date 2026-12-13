@@ -47,6 +47,13 @@ try {
   const slow=await chrome.newPage({...mobile,viewport:{width:390,height:844}});
   const fast=await safari.newPage({...mobile,viewport:{width:1024,height:768}});
   const a=observe(slow), b=observe(fast);
+  // Exercise the iPhone video-only path without opening a system player.
+  await fast.addInitScript(() => {
+    Object.defineProperty(document,"fullscreenEnabled",{value:false});
+    Object.defineProperty(HTMLVideoElement.prototype,"webkitEnterFullscreen",{value() {
+      this.dataset.fullscreen = "requested";
+    }});
+  });
   await slow.addInitScript(() => {
     Object.defineProperty(navigator,"connection",{value:{saveData:true}});
     Object.defineProperty(window,"localStorage",{get(){throw new Error("Storage disabled");}});
@@ -61,8 +68,11 @@ try {
     await p.waitForSelector(".play:enabled");
     assert.equal(await p.getAttribute("#quality","value"),p===slow ? "240" : "auto");
   }));
+  assert(await fast.isDisabled("#fullscreen"));
   await fast.tap(".play");
   await playing(fast,false);
+  await fast.tap("#fullscreen");
+  assert.equal(await fast.getAttribute("video","data-fullscreen"),"requested");
   await slow.tap(".play");
   await playing(slow,false);
   await Bun.sleep(2000);
@@ -86,6 +96,7 @@ try {
   await fast.waitForSelector("#qualities [value=audio]:focus");
   await fast.keyboard.press("Enter");
   await playing(fast,true);
+  assert(await fast.isDisabled("#fullscreen"));
   assert.equal(await fast.textContent('#qualities button[value="auto"] span'),"Auto");
   // Even with Data Saver enabled, a saved audio-only choice must take
   // precedence before the first request, not just after a player switch.
@@ -106,6 +117,12 @@ try {
   assert.equal((await fetch(url+master)).status,404);
   assert.equal(await fast.locator("video").evaluate(v=>(v as HTMLVideoElement).videoHeight),144);
   await slow.setViewportSize({width:844,height:390});
+  await slow.tap("#fullscreen");
+  await slow.waitForSelector('#fullscreen[aria-pressed="true"]');
+  assert(await slow.evaluate(()=>document.fullscreenElement === document.documentElement));
+  await slow.tap("#fullscreen");
+  await slow.waitForSelector('#fullscreen[aria-pressed="false"]');
+  assert(await slow.evaluate(()=>!document.fullscreenElement));
   await fast.setViewportSize({width:768,height:1024});
   for (const page of [fast,slow]) {
     assert(await page.evaluate(()=>{

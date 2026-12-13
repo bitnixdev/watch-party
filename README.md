@@ -20,6 +20,8 @@ From a checkout, use `nix run . -- demo`. The first build generates a timestampe
 
 The timeline and controls sit below the video, never on top of it. Use the speaker to toggle sound, or adjust the volume slider on desktop. Toggle the **Playlist** pane from the bottom controls, or press Escape to hide it. Controls dim only during playback and wake on pointer, touch or keyboard activity.
 
+Tap **Fullscreen** at the far right to hide the browser controls. Tap it again to return. On iPhones that only support fullscreen video, start playback first, then tap **Fullscreen**. The native player’s controls don’t change playback for the room. Use its close button to return to the shared controls and drawings.
+
 Press **Space** to play or pause. **,** and **.** pause the room and step backward or forward by roughly one frame (using the average rate for variable-rate video). Select a playlist item before joining, or use **Play** on any item after joining to start it for everyone without reordering. Scrubbing shows thumbnails automatically when available in video mode.
 
 Click the **viewer count** to edit your name or see viewer stats. Open the quality menu for estimated data usage per hour. Everyone in the room can see active viewers’ latest latency (round trip to the server) and playback lag (milliseconds behind the room clock, or marked “ahead”). A dash means no current measurement.
