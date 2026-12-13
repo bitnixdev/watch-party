@@ -48,6 +48,16 @@ pub fn input(path: &Path) -> &Path {
 }
 
 pub fn command(program: &str, source: Option<&Path>, dest: Option<&Path>) -> Result<Command> {
+    worker(program, source, dest, false)
+}
+
+pub const RENDER: &str = "/dev/dri/renderD128";
+
+pub fn vaapi(source: Option<&Path>, dest: Option<&Path>) -> Result<Command> {
+    worker("ffmpeg", source, dest, true)
+}
+
+fn worker(program: &str, source: Option<&Path>, dest: Option<&Path>, gpu: bool) -> Result<Command> {
     if !isolated() {
         let mut cmd = Command::new(program);
         if program == "yt-dlp" {
@@ -90,6 +100,24 @@ pub fn command(program: &str, source: Option<&Path>, dest: Option<&Path>) -> Res
         cmd.args(["--ro-bind", cert, cert, "--setenv", "SSL_CERT_FILE", cert]);
     } else {
         cmd.arg("--unshare-net");
+    }
+    if gpu {
+        // libdrm needs PCI identification for this render node, not all sysfs.
+        let pci = "/sys/dev/char/226:128/device";
+        cmd.args([
+            "--dev-bind",
+            RENDER,
+            RENDER,
+            "--ro-bind",
+            pci,
+            pci,
+            "--setenv",
+            "LIBVA_DRIVER_NAME",
+            "iHD",
+            "--setenv",
+            "LIBVA_DRIVERS_PATH",
+        ])
+        .arg(std::env::var("WATCH_VAAPI_DRIVER")?);
     }
     if let Some(src) = source {
         cmd.arg("--ro-bind").arg(src.canonicalize()?).arg("/input");

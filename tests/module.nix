@@ -25,6 +25,8 @@ let
   };
   custom = evaluate {
     package = flake.inputs.nixpkgs.legacyPackages.x86_64-linux.hello;
+    intelVaapi = true;
+    cpuQuota = 600;
     settings = {
       inherit future;
       youtube = false;
@@ -41,9 +43,17 @@ let
 in
   assert custom.services.watch-party.settings.future == future;
   assert unit.serviceConfig.PrivateNetwork;
+  assert unit.serviceConfig.PrivateDevices;
+  assert unit.serviceConfig.CPUQuota == "600%";
+  assert unit.serviceConfig.BindPaths == ["-/dev/dri/renderD128"];
+  assert unit.serviceConfig.SupplementaryGroups == ["render"];
+  assert unit.environment ? WATCH_VAAPI_DRIVER;
+  assert defaults.systemd.services.watch-party.serviceConfig.CPUQuota == "200%";
+  assert unit.serviceConfig.DeviceAllow == ["/dev/dri/renderD128 rw"];
+  assert !(defaults.systemd.services.watch-party.environment ? WATCH_VAAPI_DRIVER);
   assert !(unit.serviceConfig.ProtectKernelTunables or false);
   assert !(unit.serviceConfig.ProtectKernelLogs or false);
-  assert builtins.elem "~@syslog" unit.serviceConfig.SystemCallFilter;
+  assert builtins.elem "~syslog" unit.serviceConfig.SystemCallFilter;
   assert lib.hasSuffix "/bin/hello" unit.serviceConfig.ExecStart;
   assert lib.hasSuffix "watch-party.json" (toString unit.environment.WATCH_CONFIG);
   assert legacy.systemd.services.watch-party.environment.WATCH_RESERVE_MB == "42";

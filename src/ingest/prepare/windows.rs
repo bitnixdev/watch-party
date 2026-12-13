@@ -16,7 +16,53 @@ use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
 // Pick one encoder for the whole process. Switching encoders between
 // windows would make later fragments incompatible with the cached init.
-pub(super) static HARDWARE: LazyLock<bool> = LazyLock::new(|| {
+pub(super) static VAAPI: LazyLock<bool> = LazyLock::new(|| {
+    if !super::sandbox::isolated()
+        || std::env::var_os("WATCH_VAAPI_DRIVER").is_none()
+        || std::env::var_os("WATCH_SOFTWARE_ONLY").is_some()
+    {
+        return false;
+    }
+    let Ok(mut probe) = super::sandbox::vaapi(None, None) else {
+        return false;
+    };
+    probe.args([
+        "-v",
+        "error",
+        "-vaapi_device",
+        super::sandbox::RENDER,
+        "-f",
+        "lavfi",
+        "-i",
+        "color=s=256x144:r=60",
+        "-vf",
+        "format=nv12,hwupload,scale_vaapi=format=nv12",
+        "-frames:v",
+        "4",
+        "-c:v",
+        "h264_vaapi",
+        "-low_power",
+        "1",
+        "-profile:v",
+        "main",
+        "-level",
+        "4.2",
+        "-bf",
+        "0",
+        "-b:v",
+        "72k",
+        "-maxrate",
+        "72k",
+        "-bufsize",
+        "144k",
+        "-f",
+        "null",
+        "-",
+    ]);
+    super::run_tool(&mut probe, 10).is_ok()
+});
+
+pub(super) static VIDEOTOOLBOX: LazyLock<bool> = LazyLock::new(|| {
     if !cfg!(target_os = "macos")
         || super::sandbox::isolated()
         || std::env::var_os("WATCH_SOFTWARE_ONLY").is_some()
@@ -81,7 +127,9 @@ pub fn tracks(asset: &Asset) -> Vec<Track> {
                 peak: bps * 5 / 4,
                 codec: if height == 0 {
                     "mp4a.40.2"
-                } else if *HARDWARE {
+                } else if *VAAPI {
+                    "avc1.4d4c2a"
+                } else if *VIDEOTOOLBOX {
                     "avc1.4d002a"
                 } else {
                     "avc1.4d402a"
@@ -169,7 +217,9 @@ impl Window {
         };
         let dir = asset
             .folder(name)
-            .with_extension(if *HARDWARE && !matches!(name, "audio" | "preview") {
+            .with_extension(if *VAAPI && !matches!(name, "audio" | "preview") {
+                "windows-ihd-v1"
+            } else if *VIDEOTOOLBOX && !matches!(name, "audio" | "preview") {
                 "windows-vt-v1"
             } else {
                 "windows-v1"

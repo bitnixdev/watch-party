@@ -42,16 +42,16 @@ pub fn init(reserve_mb: Option<u64>) -> Result<()> {
     fs::create_dir_all(".watch-party/artifacts")?;
     let work = Path::new(".watch-party/work");
     fs::create_dir_all(work)?;
-    if cfg!(target_os = "macos") && !sandbox::isolated() {
-        eprintln!(
-            "On-demand H.264: {}",
-            if *windows::HARDWARE {
-                "VideoToolbox"
-            } else {
-                "libx264"
-            }
-        );
-    }
+    eprintln!(
+        "On-demand H.264: {}",
+        if *windows::VAAPI {
+            "Intel VAAPI"
+        } else if *windows::VIDEOTOOLBOX {
+            "VideoToolbox"
+        } else {
+            "libx264"
+        }
+    );
     // The room lock excludes another publisher. Never purge unrelated files.
     for entry in fs::read_dir(work)? {
         let entry = entry?;
@@ -63,6 +63,15 @@ pub fn init(reserve_mb: Option<u64>) -> Result<()> {
     }
     Ok(())
 }
+
+#[derive(Debug)]
+struct ToolFailed(std::process::ExitStatus);
+impl std::fmt::Display for ToolFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "worker exited with {}", self.0)
+    }
+}
+impl std::error::Error for ToolFailed {}
 
 fn run_tool(cmd: &mut Command, timeout: u64) -> Result<Vec<u8>> {
     monitor(cmd, timeout, None)
@@ -105,7 +114,7 @@ fn monitor(
         }
     };
     if !status.success() {
-        return Err("tool failed".into());
+        return Err(ToolFailed(status).into());
     }
     std::io::Seek::rewind(&mut out)?;
     let mut bytes = Vec::new();
@@ -384,8 +393,27 @@ fn acquire(asset: &mut Asset, library: &Library, tmp: &TempDir) -> Result<()> {
 }
 
 fn ffmpeg(asset: &Asset, dir: &Path, start_ms: u64) -> Result<Command> {
+    input(asset, dir, start_ms, None)
+}
+
+#[derive(Clone, Copy)]
+enum Vaapi {
+    Decode,
+    Upload,
+}
+
+fn input(asset: &Asset, dir: &Path, start_ms: u64, vaapi: Option<Vaapi>) -> Result<Command> {
     let src = original(asset.digest.as_deref().unwrap());
-    let mut cmd = sandbox::command("ffmpeg", Some(&src), Some(dir))?;
+    let mut cmd = if let Some(mode) = vaapi {
+        let mut cmd = sandbox::vaapi(Some(&src), Some(dir))?;
+        cmd.args(["-vaapi_device", sandbox::RENDER]);
+        if matches!(mode, Vaapi::Decode) {
+            cmd.args(["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"]);
+        }
+        cmd
+    } else {
+        sandbox::command("ffmpeg", Some(&src), Some(dir))?
+    };
     cmd.args([
         "-nostdin",
         "-loglevel",
@@ -409,19 +437,15 @@ fn ffmpeg(asset: &Asset, dir: &Path, start_ms: u64) -> Result<Command> {
     Ok(cmd)
 }
 
-fn encode(
+fn output(
+    cmd: &mut Command,
     asset: &Asset,
     dir: &Path,
     name: &str,
     (w, h, rate): (u32, u32, u32),
-    start_ms: u64,
     duration_ms: u64,
-    progress: Option<&windows::Progress>,
-) -> Result<()> {
-    let mut cmd = ffmpeg(asset, dir, start_ms)?;
-    if progress.is_some() {
-        cmd.args(["-progress", "pipe:1", "-stats_period", "0.2", "-nostats"]);
-    }
+    vaapi: Option<Vaapi>,
+) {
     let audio = name == "audio";
     let mut seconds = duration_ms as f64 / 1000.;
     if audio {
@@ -450,11 +474,21 @@ fn encode(
         // Account for the AAC encoder's priming frame.
         seconds -= 1024. / 48000.;
     } else {
+        let filter = if let Some(mode) = vaapi {
+            let prefix = if matches!(mode, Vaapi::Upload) {
+                "format=nv12,hwupload,"
+            } else {
+                ""
+            };
+            format!("{prefix}scale_vaapi=w={w}:h={h}:format=nv12,setsar=1")
+        } else {
+            format!("scale={w}:{h},setsar=1")
+        };
         cmd.args([
             "-map",
             "0:v:0",
             "-vf",
-            &format!("scale={w}:{h},setsar=1"),
+            &filter,
             "-fps_mode",
             "passthrough",
             "-enc_time_base",
@@ -462,7 +496,9 @@ fn encode(
             "-force_key_frames",
             "expr:gte(t,n_forced*4)",
         ]);
-        if asset.on_demand() && *windows::HARDWARE {
+        if vaapi.is_some() {
+            cmd.args(["-c:v", "h264_vaapi", "-low_power", "1"]);
+        } else if asset.on_demand() && *windows::VIDEOTOOLBOX {
             cmd.args([
                 "-c:v",
                 "h264_videotoolbox",
@@ -483,9 +519,10 @@ fn encode(
                 "0",
             ]);
         }
+        if vaapi.is_none() {
+            cmd.args(["-pix_fmt", "yuv420p"]);
+        }
         cmd.args([
-            "-pix_fmt",
-            "yuv420p",
             "-profile:v",
             "main",
             "-level",
@@ -521,16 +558,49 @@ fn encode(
     ])
     .arg(sandbox::output(dir).join("%d.m4s"))
     .arg(sandbox::output(dir).join("index.m3u8"));
-    monitor(
-        &mut cmd,
-        if asset.on_demand() { 60 } else { 7200 },
-        progress.map(|job| (job, duration_ms)),
-    )?;
+}
+
+fn encode(
+    asset: &Asset,
+    dir: &Path,
+    name: &str,
+    (w, h, rate): (u32, u32, u32),
+    start_ms: u64,
+    duration_ms: u64,
+    progress: Option<&windows::Progress>,
+) -> Result<()> {
+    let vaapi = name != "audio" && *windows::VAAPI;
+    let run = |mode| -> Result<()> {
+        let mut cmd = input(asset, dir, start_ms, mode)?;
+        if progress.is_some() {
+            cmd.args(["-progress", "pipe:1", "-stats_period", "0.2", "-nostats"]);
+        }
+        output(&mut cmd, asset, dir, name, (w, h, rate), duration_ms, mode);
+        monitor(
+            &mut cmd,
+            if asset.on_demand() { 60 } else { 7200 },
+            progress.map(|job| (job, duration_ms)),
+        )?;
+        Ok(())
+    };
+    if let Err(err) = run(vaapi.then_some(Vaapi::Decode)) {
+        if !vaapi || !err.is::<ToolFailed>() {
+            return Err(err);
+        }
+        // Unsupported input codec or rotation: keep the same VAAPI encoder
+        // and init segment, but decode on CPU and upload to the scaler.
+        sandbox::validate(dir)?;
+        for item in fs::read_dir(dir)? {
+            fs::remove_file(item?.path())?;
+        }
+        eprintln!("VAAPI pipeline failed at {start_ms} ms ({err}); retrying with CPU decode");
+        run(Some(Vaapi::Upload))?;
+    }
     if let Some(job) = progress {
         job.finish();
     }
     sandbox::validate(dir)?;
-    if !audio {
+    if name != "audio" {
         let playlist = dir.join("index.m3u8");
         let mut text = String::new();
         let mut index = 0;

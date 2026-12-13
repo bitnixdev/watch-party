@@ -29,6 +29,12 @@ in {
       type = types.strMatching "[a-z0-9][a-z0-9.-]*";
       description = "Canonical DNS name of the HTTPS origin on port 443.";
     };
+    intelVaapi = mkEnableOption "Intel iHD video acceleration on /dev/dri/renderD128";
+    cpuQuota = mkOption {
+      type = types.ints.positive;
+      default = 200;
+      description = "Shared service CPU quota in percent (100 per CPU).";
+    };
     managedLibrary = mkEnableOption "provisioning a read-only curated library at /srv/watch-party";
     settings = mkOption {
       default = {};
@@ -124,6 +130,9 @@ in {
           # Older packages only read the original environment variables.
           WATCH_RESERVE_MB = toString settings.reserveMB;
         }
+        // optionalAttrs cfg.intelVaapi {
+          WATCH_VAAPI_DRIVER = "${pkgs.intel-media-driver}/lib/dri";
+        }
         // optionalAttrs (settings.library != null) {
           WATCH_LIBRARY = settings.library;
         };
@@ -144,6 +153,9 @@ in {
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateDevices = true;
+        BindPaths = mkIf cfg.intelVaapi ["-/dev/dri/renderD128"];
+        DeviceAllow = mkIf cfg.intelVaapi ["/dev/dri/renderD128 rw"];
+        SupplementaryGroups = mkIf cfg.intelVaapi ["render"];
         PrivateTmp = true;
         PrivateNetwork = !settings.youtube;
         RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK"];
@@ -151,14 +163,14 @@ in {
         # from mounting its own procfs. Keep the service capability-free,
         # protect sysfs and deny kernel logging without overmounting /proc.
         ReadOnlyPaths = ["/sys"];
-        SystemCallFilter = ["~@syslog"];
+        SystemCallFilter = ["~syslog"];
         ProtectKernelModules = true;
         ProtectControlGroups = true;
         LockPersonality = true;
         RestrictSUIDSGID = true;
         CapabilityBoundingSet = "";
         TasksMax = 160;
-        CPUQuota = "200%";
+        CPUQuota = "${toString cfg.cpuQuota}%";
         MemoryHigh = "1536M";
         MemoryMax = "2G";
         IOWeight = 25;
