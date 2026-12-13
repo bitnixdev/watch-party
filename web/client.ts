@@ -245,7 +245,9 @@ function showPlayback(actor?: string, playing = false) {
   if (!actor) return;
   const name = document.createElement("span");
   name.textContent = actor;
-  playbackToast.append(name, playing ? " pressed play" : " paused");
+  const message = document.createElement("strong");
+  message.append(name, playing ? " pressed play" : " paused");
+  playbackToast.append(message);
   toastTimer = window.setTimeout(() => showPlayback(), 3000);
 }
 

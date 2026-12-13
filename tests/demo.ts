@@ -102,7 +102,7 @@ try {
   await at(a,1,false);
   assert.equal(await a.textContent("#playback-toast"), "Someone paused");
   assert(await a.isVisible("#playback-toast"));
-  assert(await a.isHidden("#status"));
+  await a.waitForSelector("#status", {state:"hidden"});
   assert.equal(await b.textContent("#playback-toast"), "");
   await a.waitForSelector("#status:visible");
   assert.equal(await a.innerText("#status"), "Test clip 1");

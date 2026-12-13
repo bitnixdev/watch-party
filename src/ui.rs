@@ -434,16 +434,22 @@ struct Bar {
         bluth::attr::custom("aria-label", "Volume")
     )]
     volume: (),
-    #[el(strong, id = "status", role = "status")]
-    status: &'static str,
-    #[el(span, id = "playback-toast", role = "status")]
-    playback_toast: (),
+    #[el(div, class = "now-playing")]
+    now_playing: NowPlaying,
     #[el(p, id = "notice", role = "alert")]
     notice: (),
     #[el(div, id = "limit")]
     limit: Limit,
     #[el]
     tools: Tools,
+}
+
+#[derive(Element)]
+struct NowPlaying {
+    #[el(strong, id = "status", role = "status")]
+    status: &'static str,
+    #[el(span, id = "playback-toast", role = "status")]
+    playback_toast: (),
 }
 
 #[derive(Element)]
@@ -722,8 +728,10 @@ pub async fn page() -> impl IntoResponse {
                     )),
                 },
                 volume: (),
-                status: "Connecting…",
-                playback_toast: (),
+                now_playing: NowPlaying {
+                    status: "Connecting…",
+                    playback_toast: (),
+                },
                 notice: (),
                 limit: Limit {
                     label: "Data limit",
