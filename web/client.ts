@@ -9,8 +9,8 @@ type Room = {
 };
 type Snapshot = {
   duration:number; policies:Policy[]; queue:string; downloads:boolean;
-  room: Room; anchor: number | null; barrier: number;
-  active: number[]; waiting: number[]; names: Record<number,string>;
+  room: Room; anchor: number | null;
+  active: number[]; names: Record<number,string>;
 };
 
 const el = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -41,7 +41,6 @@ function playable(s = state) { return !!s?.room.entry && (current(s)?.playable ?
 const play = button(".play");
 const add = button(".add");
 const skip = button("#skip");
-const resume = button("#continue");
 const mute = button("#mute");
 const leave = button("#leave");
 const logout = button("#logout");
@@ -78,7 +77,7 @@ function showQueue(open: boolean) {
   queueToggle.setAttribute("aria-expanded", String(open));
   el("#playlist").hidden = !open;
 }
-showQueue(location.pathname !== "/invite" && !quality.value);
+showQueue(false);
 queueToggle.onclick = () => showQueue(!!el("#playlist").hidden);
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !el("#playlist").hidden && !picker.open) {
@@ -108,7 +107,7 @@ function transmit(intent: Intent) {
   ws.send(intent.data);
 }
 
-function command(action: string, args: { source?:string; forward?:boolean; id?:number; before?:number|null; position?:number; barrier?:number } = {}, room = state?.room) {
+function command(action: string, args: { source?:string; forward?:boolean; id?:number; before?:number|null; position?:number } = {}, room = state?.room) {
   const key = ["add","enqueue","restore"].includes(action) ? "add" : args.id ? "entry:" + args.id : "transport";
   if (!room || pending.has(key) || ws.readyState !== WebSocket.OPEN) return;
   notice.textContent = "";
@@ -213,7 +212,8 @@ function receive(next: Snapshot) {
   const changed = !state || state.room.entry !== next.room.entry || playable(state) !== playable(next);
   const previous = state?.policies.find(p=>p.id===quality.value)?.bytes;
   const refresh = !state || changed || JSON.stringify(state.policies)!==JSON.stringify(next.policies);
-  const reset = next.room.generation !== state?.room.generation || next.barrier !== state?.barrier;
+  const reset = next.room.generation !== state?.room.generation ||
+    (next.anchor === null && state?.anchor !== null);
   renderQueue(next);
   state = next;
   duration = next.duration;
@@ -237,7 +237,6 @@ function receive(next: Snapshot) {
   }
   render();
   sync();
-  if (reset || active !== wasActive) report();
 }
 
 function target(s: Snapshot) {
@@ -253,15 +252,6 @@ function ahead() {
       return Math.round((ranges.end(i) - video.currentTime) * 1000);
   }
   return 0;
-}
-
-function report() {
-  if (!state || !joined || !active) return;
-  const { entry, generation } = state.room;
-  const ready = delivery.available && playable() && video.readyState >= 3 && !video.seeking && !aligning;
-  send({ type: "report", entry, generation, barrier: state.barrier,
-    position: Math.round(video.currentTime * 1000), ahead: ahead(), ready,
-    stalled: !!entry && delivery.available && !delivery.switching && !video.ended && (video.readyState < 3 || video.seeking || aligning) });
 }
 
 function startVideo() {
@@ -286,11 +276,24 @@ function sync() {
     if (!room.entry) video.pause();
     return;
   }
-  const running = anchor !== null && now >= anchor;
+  // Apply a local toggle in the click gesture, including on Safari. Don't
+  // undo it with the previous snapshot while the command is in flight.
+  const intent = pending.get("transport")?.playback;
+  const optimistic = intent?.entry === room.entry && intent.desired !== room.playing;
+  const running = optimistic ? intent.desired : anchor !== null && now >= anchor;
+  if (optimistic) {
+    if (running && video.paused && !video.ended) startVideo();
+    if (!running && !video.paused) video.pause();
+    return;
+  }
   if (!running && !video.paused) video.pause();
   if (video.readyState < 1 || video.seeking) return;
   const drift = position - video.currentTime * 1000;
-  if (aligning || Math.abs(drift) > 1500 || (!running && Math.abs(drift) > 80)) {
+  // Only chase the moving clock once the decoder has data. Seeking again
+  // during a stall can continually cancel the very segment being fetched.
+  const catchUp = running && video.readyState >= 3 &&
+    (Math.abs(drift) > 1500 || (drift > 250 && ahead() > drift + 250));
+  if (aligning || catchUp || (!running && Math.abs(drift) > 80)) {
     aligning = false;
     video.playbackRate = 1;
     if (Math.abs(drift) > (running ? 20 : 1)) {
@@ -339,7 +342,7 @@ function startWatching() {
     notice.textContent = "";
     joinRoom();
   }
-  void delivery.attach(target(state),switching);
+  void delivery.attach(target(state));
 }
 
 function suspend() {
@@ -367,6 +370,7 @@ play.onclick = () => {
       toggle.desired = !toggle.desired;
       render();
     } else command(state?.room.playing ? "pause" : "play");
+    sync();
     return;
   }
   stopped = false;
@@ -387,7 +391,6 @@ document.addEventListener("keydown", e => {
 });
 skip.onclick = () => command("skip");
 add.onclick = () => command("add");
-resume.onclick = () => command("continue", { barrier:state?.barrier });
 const volume = el<HTMLInputElement>("#volume");
 let lastVolume = 1;
 mute.onclick = () => {
@@ -568,9 +571,6 @@ function stamp(ms: number) {
   return Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2,"0");
 }
 
-// Don't replace controls or announce buffering during an ordinary clock sync.
-let waitingTimer: ReturnType<typeof setTimeout> | undefined;
-let showWaiting = false;
 function render() {
   const room = state?.room;
   const empty = !room?.entry;
@@ -580,8 +580,7 @@ function render() {
   video.hidden = !joined || empty || preparing;
   el("#prompt").textContent = !room ? "Connecting…" : empty ? "Open the playlist to add a video" :
     current()?.title ?? "Test clip " + room.entry;
-  if (preparing) el("#prompt").textContent = unavailable ? "Waiting for your data limit" : current()?.error || current()?.stage || "Preparing…";
-  if (room && !empty && !quality.value) el("#prompt").textContent = "Choose a data limit to watch";
+  if (preparing) el("#prompt").textContent = unavailable ? "No stream available at this data limit" : current()?.error || current()?.stage || "Preparing…";
   el("#audio").hidden = !joined || empty || preparing || quality.value !== "audio";
   quality.disabled = !state;
   play.hidden = !joined && !stopped;
@@ -592,20 +591,11 @@ function render() {
   seek.disabled = !joined || play.disabled || !!transport || preparing || !delivery.available;
   skip.disabled = empty || !!transport;
   skip.classList.toggle("busy", !empty && !!transport);
-  resume.disabled = !!transport;
   play.ariaPressed = String(playing);
   play.title = playing ? "Pause (Space)" : "Play (Space)";
   volume.hidden = mute.hidden = leave.hidden = !joined;
   add.disabled = button("#enqueue").disabled = button("#library").disabled = button("#recent").disabled = !state || pending.has("add");
   if (!state && picker.open) picker.close();
-  if (!playing || !state?.room.playing || state.anchor !== null || !state.waiting.length) {
-    clearTimeout(waitingTimer);
-    waitingTimer = undefined;
-    showWaiting = false;
-  } else if (!waitingTimer) {
-    waitingTimer = setTimeout(() => { showWaiting = true; render(); }, 900);
-  }
-  resume.hidden = !showWaiting || !active || !!state?.waiting.includes(viewer);
   displayName.placeholder = joined ? "Viewer " + viewer : "Your name";
   const presence = el("#presence");
   presence.textContent = state ? state.active.length + " watching" : "Connecting…";
@@ -628,14 +618,12 @@ function render() {
     status.textContent = "Connecting…";
     return;
   }
-  const waiting = state.waiting.map(id => id === viewer ? "you" : state!.names[id] || "viewer " + id).join(", ");
-  const mode = !(joined ? playing : room.playing) ? "Paused" :
-    showWaiting ? "Waiting for " + waiting : "Playing";
+  const mode = (joined ? playing : room.playing) ? "Playing" : "Paused";
   status.textContent = !room.entry ? "Playlist empty" : (room.current?.title ?? "Test clip " + room.entry) + " · " + (preparing ? current()?.stage : mode);
 }
 
 for (const event of ["waiting","canplay","seeked","playing","pause","ended","loadedmetadata"]) {
-  video.addEventListener(event, () => { sync(); report(); });
+  video.addEventListener(event, sync);
 }
 video.onerror = () => { if (joined) exitPlayback("Could not load the clip. Press Play to retry."); };
 // Capture activity even when a canvas, native control or dialog consumes it.
@@ -656,7 +644,7 @@ window.addEventListener("pageshow",reveal);
 for (const event of ["playing","pause","ended","waiting","error","emptied"])
   video.addEventListener(event,reveal);
 setInterval(sync, 80);
-setInterval(report, 750);
+setInterval(() => { if (joined && active) send({type:"report"}); }, 2000);
 setInterval(ping, 2000);
 render();
 connect();

@@ -57,7 +57,7 @@ footer {
   padding: 2px var(--edge) max(9px, env(safe-area-inset-bottom));
   transition: opacity 180ms ease-out;
 }
-.watching.idle:not(.queue-open, :has(:focus-visible, #draw[aria-pressed=true], #notice:not(:empty), #continue:not([hidden]), :popover-open)) footer:not(:hover) { opacity: .24; }
+.watching.idle:not(.queue-open, :has(:focus-visible, #draw[aria-pressed=true], #notice:not(:empty), :popover-open)) footer:not(:hover) { opacity: .24; }
 footer:hover, footer:focus-within { transition: none; }
 #seek { width: 100%; min-width: 0; margin: 0; height: var(--rail); cursor: pointer; }
 time { font-size: 13px; white-space: nowrap; }
@@ -171,8 +171,7 @@ body:has(#picker[open]) { overflow: hidden; }
   footer { grid-template-columns: 28% minmax(0,1fr) auto; column-gap: 8px; }
   #seek { grid-column: 2; }
   #limit { margin: 0; }
-  .bar:has(#draw[aria-pressed=true]) :is(#limit,#more,#skip,#toggle-queue,#continue) { display: none; }
-  .bar:has(#continue:not([hidden])) #skip { display: none; }
+  .bar:has(#draw[aria-pressed=true]) :is(#limit,#more,#skip,#toggle-queue) { display: none; }
 }
 @media (max-width: 540px) {
   footer { --size: 40px; --edge: 6px; }
@@ -180,7 +179,6 @@ body:has(#picker[open]) { overflow: hidden; }
   .bar button { font-size: 12px; padding-inline: 5px; }
   #quality { max-width: 144px; padding-inline: 4px; font-size: 13px; }
   .watching #quality { width: clamp(74px, 22vw, 98px); }
-  .bar:has(#continue:not([hidden])) #more { display: none; }
 }
 @media (max-width: 380px) {
   footer { --size: 36px; }

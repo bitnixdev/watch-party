@@ -1,8 +1,8 @@
 # Watch Party
 
-Watch videos together in a private browser room. Everyone can edit the queue, play, pause, seek and skip. Each viewer chooses their own data limit before playback starts, so one person can listen in audio-only mode while another watches in HD.
+Watch videos together in a private browser room. Everyone can edit the queue, play, pause, seek and skip. Each viewer can set their own data limit, so one person can listen in audio-only mode while another watches in HD.
 
-The server keeps the room on a shared clock. If a viewer runs out of buffer, the room waits briefly for recovery, then pauses together if needed. Rejoining takes you to the current position.
+The server keeps the room on a shared clock. Play starts the clock immediately. A viewer who buffers catches up locally without pausing anyone else. Rejoining takes you to the current position.
 
 ## Try it locally
 
@@ -15,7 +15,7 @@ nix run github:bitnixdev/watch-party -- demo
 From a checkout, use `nix run . -- demo`. The first build generates a timestamped test video. You don't need to supply any media.
 
 1. Open [http://127.0.0.1:3781/](http://127.0.0.1:3781/) in two browser windows. If you set `WATCH_PORT`, use the address printed at startup.
-2. In one window, choose a data limit, then click **Play**. Audio starts muted.
+2. In one window, click **Play**. Audio starts muted.
 3. Join from the other window a few seconds later. Compare the timecodes, seek in either window, or change quality in just one.
 
 The timeline and controls sit below the video, never on top of it. Use the speaker to toggle sound, or adjust the volume slider on desktop. Toggle the **Playlist** pane from the bottom controls, or press Escape to hide it. Controls dim only during playback and wake on pointer, touch or keyboard activity.
@@ -40,13 +40,13 @@ Keep the working directory outside the library. At startup, Watch Party lists MP
 
 Open **Library** to search local videos by title and click **Add**. Open **Recently removed** to search the removal history, newest first, and click **Restore** to append a video to the queue. Neither dialog changes the link you’re typing.
 
-The server first downloads or copies the original. For videos longer than 16 seconds, playback can start as soon as the source is probed. FFmpeg encodes only the windows requested by viewers, keeping the source cadence. Viewers share cached segments. Seeking to a new position can take a moment. Short clips are still prepared in the background. The browser remembers your last choice and applies it automatically when you return. Choose **Auto** for uncapped playback.
+The server first downloads or copies the original. For videos longer than 16 seconds, playback can start as soon as the source is probed. FFmpeg encodes only the windows requested by viewers, keeping the source cadence. Viewers share cached segments. Seeking to a new position can take a moment. Short clips are still prepared in the background. Playback defaults to **Auto** (adaptive, uncapped) or 240p if the browser signals Data Saver. HLS adapts to throughput, not your data allowance. Media can download immediately on opening the player. A saved limit or audio-only choice takes priority.
 
 The library is read-only. Watch Party stores a private copy of each queued source and reuses prepared media. **Removing a queue entry does not reclaim disk space.** Automatic eviction is not implemented.
 
 ## Share a private room
 
-Use a fresh state directory and the private service, not the demo. The [deployment guide](docs/operations.md) covers the NixOS module, HTTPS proxy, worker isolation, invitations and session revocation. On NixOS, run `sudo watch-party-admin` to get an invite that works until revoked or rotated. The invite opens the player directly. On a first visit, choose a data limit to start watching. The invite remains in your browser address bar, so you can copy the link to invite others. Anyone with the link can enter. Browser sessions last 30 days; reuse the same link to return.
+Use a fresh state directory and the private service, not the demo. The [deployment guide](docs/operations.md) covers the NixOS module, HTTPS proxy, worker isolation, invitations and session revocation. On NixOS, run `sudo watch-party-admin` to get an invite that works until revoked or rotated. The invite opens the player directly. The invite remains in your browser address bar, so you can copy the link to invite others. Anyone with the link can enter. Browser sessions last 30 days; reuse the same link to return.
 
 Before deploying, verify sandboxing and network restrictions on your host. Live provider access and playback on physical mobile devices have not been verified.
 

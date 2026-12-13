@@ -370,13 +370,6 @@ struct Bar {
     status: &'static str,
     #[el(p, id = "notice", role = "alert")]
     notice: (),
-    #[el(
-        button,
-        id = "continue",
-        title = "Continue without waiting",
-        hidden = true
-    )]
-    resume: &'static str,
     #[el(div, id = "limit")]
     limit: Limit,
     #[el]
@@ -606,11 +599,9 @@ pub async fn page() -> impl IntoResponse {
                 volume: (),
                 status: "Connecting…",
                 notice: (),
-                resume: "Continue",
                 limit: Limit {
                     label: "Data limit",
                     quality: [
-                        ("", "Choose data limit…"),
                         ("audio", "Audio"),
                         ("144", "144p"),
                         ("240", "240p"),

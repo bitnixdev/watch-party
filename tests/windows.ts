@@ -27,6 +27,8 @@ try {
     }
   });
   await p.goto(url);
+  await p.waitForSelector(".play:enabled");
+  await p.click("#toggle-queue");
   await p.click("#library");
   const start=performance.now();
   await p.click('[aria-label="Add Long"]');
@@ -34,8 +36,7 @@ try {
   await p.click("#skip");
   await p.waitForSelector("#quality:enabled");
   await p.waitForFunction(()=>document.querySelector("#status")!.textContent!.startsWith("Long"));
-  assert.equal(paths.length,0);
-  await p.selectOption("#quality","240");
+  await p.click("#toggle-queue");
   await p.click(".play");
   await p.waitForFunction(()=>document.querySelector("video")!.currentTime>0.1);
   console.log("Add to playing (ms):", Math.round(performance.now()-start));
@@ -58,7 +59,7 @@ try {
   assert(!files.some(f=>f.endsWith("index.m3u8")));
   assert(files.some(f=>f.endsWith("/128000/0.m4s")));
   if (!process.env.WEBKIT) assert(!files.some(f=>f.includes("/64000/")));
-  const master = paths.find(p=>p.endsWith("master.m3u8"))!;
+  const master = paths.findLast(p=>p.endsWith("master.m3u8"))!;
   const root = url+master.slice(0,master.lastIndexOf("/")+1);
   assert.equal((await fetch(root+"720/0.m4s")).status,404);
   assert.equal((await fetch(root+"144/999999.m4s")).status,404);

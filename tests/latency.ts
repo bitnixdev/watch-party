@@ -36,7 +36,8 @@ try {
     });
   });
   await page.goto(url);
-  await page.waitForSelector("#quality:enabled");
+  await page.waitForSelector(".play:enabled");
+  await page.click("#toggle-queue");
   await page.evaluate(() => {
     const add = document.querySelector<HTMLButtonElement>(".add")!;
     add.click(); add.click(); add.click();
@@ -46,7 +47,7 @@ try {
   assert.equal(await page.locator("#queue li").count(),2);
   assert.equal(operations.length,2);
   assert.equal(operations[0],operations[1]);
-  await page.selectOption("#quality","240");
+  await page.click("#toggle-queue");
   await page.waitForSelector(".play:enabled");
   const settingsTop=()=>page.locator("#limit").evaluate(e=>e.getBoundingClientRect().top);
   const idleTop=await settingsTop();
@@ -63,12 +64,13 @@ try {
   assert.equal(await page.innerText("#notice"),"");
   await page.click(".play");
   assert.equal(await page.getAttribute(".play","aria-pressed"),"true");
+  assert(await page.locator("video").evaluate(v=>!(v as HTMLVideoElement).paused));
   assert(!(await page.innerText("footer")).includes("Confirming"));
   await page.waitForFunction(() => document.querySelector("video")!.currentTime > 0.5);
   await page.click(".play");
   await page.waitForFunction(() => document.querySelector("video")!.paused);
-  assert.equal(operations.length,6);
   await page.waitForSelector("#skip:enabled");
+  assert.equal(operations.length,6);
   await page.evaluate(()=>{
     const play=document.querySelector<HTMLButtonElement>(".play")!;
     play.click();

@@ -69,7 +69,8 @@ impl Store {
     // Called only by the coordinator. Never publish a change until its transaction commits.
     pub fn update(&mut self, now: u64, viewer: u64, command: Option<Command>) -> Result<bool> {
         let anchor = self.room.anchor;
-        let barrier = self.room.barrier;
+        let playing = self.room.state.playing;
+        let generation = self.room.state.generation;
         let mut accepted = true;
         let mut record = None;
         if let Some(cmd) = command {
@@ -91,11 +92,11 @@ impl Store {
             }
         }
         self.room.tick(now);
-        // Every automatic transport transition changes the anchor or barrier.
         let changed = !self.room.catalog.dirty.is_empty()
             || (accepted && record.is_some())
             || anchor != self.room.anchor
-            || barrier != self.room.barrier;
+            || playing != self.room.state.playing
+            || generation != self.room.state.generation;
         if changed
             || record.is_some()
             || (self.room.anchor.is_some() && now - self.checkpoint >= 2000)

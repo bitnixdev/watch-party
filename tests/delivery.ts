@@ -48,30 +48,39 @@ try {
   const fast=await safari.newPage({...mobile,viewport:{width:1024,height:768}});
   const a=observe(slow), b=observe(fast);
   await slow.addInitScript(() => {
+    Object.defineProperty(navigator,"connection",{value:{saveData:true}});
     Object.defineProperty(window,"localStorage",{get(){throw new Error("Storage disabled");}});
   });
   const cdp = await slow.context().newCDPSession(slow);
-  await Promise.all([slow,fast].map(async p=>{
-    await p.goto(url);
-    await p.waitForSelector("#quality:enabled");
-    assert.equal(await p.inputValue("#quality"),"");
-  }));
-  assert.equal(a.requests.length+b.requests.length,0);
   await cdp.send("Network.emulateNetworkConditions",{
     offline:false,latency:140,downloadThroughput:55000,uploadThroughput:100000
   });
-  await Promise.all([slow.selectOption("#quality","240"), fast.selectOption("#quality","720")]);
+  await Promise.all([slow,fast].map(async p=>{
+    await p.goto(url);
+    await p.waitForSelector(".play:enabled");
+    assert.equal(await p.inputValue("#quality"),p===slow ? "240" : "auto");
+  }));
   await fast.tap(".play");
   await Promise.all([playing(slow,false),playing(fast,false)]);
   await Bun.sleep(2000);
   assert(await slow.locator("video").evaluate(v=>(v as HTMLVideoElement).currentSrc.startsWith("blob:")));
   assert(await fast.locator("video").evaluate(v=>(v as HTMLVideoElement).currentSrc.endsWith(".m3u8")));
   check(a.requests,240);
-  check(b.requests,720);
+  const firstVideo = a.requests.find(path=>/\/\d+\/\d+\.m4s$/.test(path));
+  assert(firstVideo?.includes("/144/"), "hls.js should start on the lowest rendition");
+  check(b.requests,1080);
   assert(a.bytes()>0 && b.bytes()>0);
   console.log("Served HLS bytes at last ping: Chrome",a.bytes(),"WebKit",b.bytes());
   await fast.selectOption("#quality","audio");
   await playing(fast,true);
+  // Even with Data Saver enabled, a saved audio-only choice must take
+  // precedence before the first request, not just after a player switch.
+  await fast.addInitScript(()=>Object.defineProperty(navigator,"connection",{value:{saveData:true}}));
+  const reloadAt=b.requests.length;
+  await fast.reload();
+  await playing(fast,true);
+  assert.equal(await fast.inputValue("#quality"),"audio");
+  check(b.requests.slice(reloadAt),0);
   const master=b.requests.findLast(p=>p.endsWith("master.m3u8"))!;
   const prefix=master.slice(0,master.lastIndexOf("/")+1);
   check(b.requests.filter(p=>p.startsWith(prefix)),0);

@@ -8,15 +8,16 @@ export class Delivery {
   private previewAbort?: AbortController;
   private policies: Policy[] = [];
   private version = 0;
-  private switchingUntil = 0;
 
   constructor(readonly video: HTMLVideoElement, readonly select: HTMLSelectElement,
               private error: (message: string) => void) {
     let saved = "";
     try { saved = localStorage.getItem("quality") || saved; } catch {}
     select.value = saved;
-    if (!select.value) select.value = "";
-    select.options[0].disabled = true;
+    if (!select.value) {
+      const { connection } = navigator as Navigator & {connection?: {saveData?: boolean}};
+      select.value = connection?.saveData ? "240" : "auto";
+    }
   }
 
   init(policies: Policy[]) {
@@ -57,7 +58,6 @@ export class Delivery {
   }
 
   get available() { return !!this.source; }
-  get switching() { return performance.now() < this.switchingUntil && this.video.readyState < 3; }
 
   reset() {
     this.stop();
@@ -85,12 +85,11 @@ export class Delivery {
     this.video.load();
   }
 
-  async attach(position: number, switchCap: boolean) {
+  async attach(position: number) {
     const url = this.source;
     if (!url) return;
     const video = this.video;
     const version = ++this.version;
-    this.switchingUntil = switchCap ? performance.now() + 2000 : 0;
     video.preload = "auto";
     // Chrome may also report "maybe" for HLS. Prefer its MSE path so
     // we can bound buffering; keep Safari's native gesture and AirPlay path.
@@ -100,6 +99,8 @@ export class Delivery {
     if (version !== this.version) return;
     if (Hls?.isSupported()) {
       const hls = this.hls = new Hls({
+        // Start at the cheapest advertised video level, then let ABR adapt.
+        startLevel: 0,
         startPosition: position / 1000, maxBufferLength: 8, maxMaxBufferLength: 12,
         backBufferLength: 4, enableWorker: false, lowLatencyMode: false,
       });

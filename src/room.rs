@@ -54,7 +54,6 @@ pub enum Action {
     Pause,
     Seek { position: u64 },
     Skip,
-    Continue { barrier: u64 },
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,32 +65,18 @@ pub struct Command {
     pub action: Action,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct Report {
-    entry: Option<Id>,
-    generation: u64,
-    barrier: u64,
-    position: u64,
-    ahead: u64,
-    ready: bool,
-    stalled: bool,
-}
-
 #[derive(Clone, Default)]
 struct Viewer {
     name: String,
     seen: u64,
-    stalled: Option<u64>,
-    ready: bool,
 }
 
 #[derive(Clone, Default)]
 pub struct Room {
     pub state: Playback,
     pub catalog: crate::ingest::Catalog,
-    // Only running clocks have an anchor. A future anchor schedules resume.
+    // Server time at which playback started from state.position.
     pub anchor: Option<u64>,
-    pub barrier: u64,
     viewers: BTreeMap<Id, Viewer>,
 }
 
@@ -129,19 +114,10 @@ impl Room {
         self.viewers.keys().copied().collect()
     }
 
-    pub fn waiting(&self) -> Vec<Id> {
-        self.viewers
-            .iter()
-            .filter_map(|(&id, v)| (!v.ready).then_some(id))
-            .collect()
-    }
-
     pub fn join(&mut self, id: Id, now: u64) {
         self.viewers.entry(id).or_insert(Viewer {
             name: String::new(),
             seen: now,
-            stalled: Some(now),
-            ready: false,
         });
     }
 
@@ -176,36 +152,15 @@ impl Room {
         self.viewers.remove(&id);
     }
 
-    pub fn report(&mut self, id: Id, r: Report, now: u64) {
-        if (r.entry, r.generation, r.barrier)
-            != (self.state.entry, self.state.generation, self.barrier)
-        {
-            return;
-        }
-        let duration = self.duration();
-        let Some(v) = self.viewers.get_mut(&id) else {
-            return;
-        };
-        v.seen = now;
-        v.ready = r.ready
-            && !r.stalled
-            && r.position.abs_diff(self.state.position) <= 250
-            && r.ahead.saturating_add(50) >= 3000.min(duration.saturating_sub(r.position));
-        if r.stalled {
-            v.stalled.get_or_insert(now);
-        } else {
-            v.stalled = None;
+    pub fn heartbeat(&mut self, id: Id, now: u64) {
+        if let Some(viewer) = self.viewers.get_mut(&id) {
+            viewer.seen = now;
         }
     }
 
     fn hold(&mut self, position: u64) {
         self.anchor = None;
         self.state.position = position;
-        self.barrier += 1;
-        for v in self.viewers.values_mut() {
-            v.ready = false;
-            v.stalled = None;
-        }
     }
 
     fn select(&mut self, entry: Option<Id>, position: u64) {
@@ -331,14 +286,6 @@ impl Room {
                         self.select(Some(entry), position)
                     }
                     Skip => self.advance(entry),
-                    Continue { barrier }
-                        if barrier == self.barrier
-                            && self.anchor.is_none()
-                            && self.state.playing
-                            && self.viewers.get(&viewer).is_some_and(|v| v.ready) =>
-                    {
-                        self.viewers.retain(|_, v| v.ready);
-                    }
                     _ => return None,
                 }
             }
@@ -362,16 +309,9 @@ impl Room {
         } else if position >= self.duration() {
             // The server clock alone advances the queue; ended is never a command.
             self.advance(self.state.entry.unwrap());
-        } else if self.anchor.is_some() {
-            if self
-                .viewers
-                .values()
-                .any(|v| v.stalled.is_some_and(|t| now - t >= 2000))
-            {
-                self.hold(position);
-            }
-        } else if self.viewers.values().all(|v| v.ready) {
-            self.anchor = Some(now + 400);
+        } else {
+            // A slow decoder must not hold the shared clock.
+            self.anchor.get_or_insert(now);
         }
     }
 }

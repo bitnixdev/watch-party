@@ -16,42 +16,12 @@ fn act(r: &mut Room, action: Action, now: u64) {
     r.tick(now);
 }
 
-fn sample(r: &Room, stalled: bool, now: u64) -> Report {
-    Report {
-        entry: r.state.entry,
-        generation: r.state.generation,
-        barrier: r.barrier,
-        position: r.position(now),
-        ready: !stalled,
-        stalled,
-        ahead: if stalled { 0 } else { 3300 },
-    }
-}
-
-fn report(r: &mut Room, id: Id, stalled: bool, now: u64) {
-    r.report(id, sample(r, stalled, now), now);
-    r.tick(now);
-}
-
 fn playing() -> Room {
     let mut r = Room::default();
-    for id in 1..=2 {
-        r.join(id, 0);
-        report(&mut r, id, false, 0);
-    }
+    r.join(1, 0);
+    r.join(2, 0);
     act(&mut r, Play, 0);
-    assert_eq!(r.anchor, Some(400));
-    r
-}
-
-fn held() -> Room {
-    let mut r = playing();
-    report(&mut r, 2, true, 1000);
-    r.tick(2999);
-    assert_eq!(r.anchor, Some(400));
-    r.tick(3000);
-    assert_eq!(r.position(4000), 2600);
-    assert!(r.state.playing && r.anchor.is_none());
+    assert_eq!(r.anchor, Some(0));
     r
 }
 
@@ -86,16 +56,14 @@ fn pending_media_holds_without_advancing_or_resuming_a_manual_pause() {
             codec: String::new(),
         });
     }
-    report(&mut r, 1, false, 4100);
-    report(&mut r, 2, false, 4100);
+    r.tick(4100);
     assert!(!r.state.playing && r.anchor.is_none());
     assert!(
         r.apply(1, command(&r, Seek { position: 7001 }), 4150)
             .is_none()
     );
     act(&mut r, Play, 4200);
-    report(&mut r, 1, false, 9000);
-    report(&mut r, 2, false, 9000);
+    r.heartbeat(1, 9000);
     r.tick(11600);
     assert_eq!(r.state.entry, Some(3));
     assert!(r.state.playing);
@@ -103,81 +71,35 @@ fn pending_media_holds_without_advancing_or_resuming_a_manual_pause() {
 }
 
 #[test]
-fn brief_stall_does_not_stop_time() {
+fn play_and_seek_run_immediately_without_buffer_reports() {
     let mut r = playing();
-    report(&mut r, 2, true, 1000);
-    report(&mut r, 2, false, 2999);
-    r.tick(3000);
-    assert_eq!(r.position(3400), 3000);
-}
-
-#[test]
-fn hold_requires_fresh_buffer_then_common_resume() {
-    let mut r = held();
-    report(&mut r, 1, false, 3100);
-    let mut short = sample(&r, false, 3100);
-    short.ahead = 500;
-    r.report(2, short, 3100);
-    r.tick(3100);
-    assert_eq!(r.waiting(), [2]);
-    assert!(r.anchor.is_none());
-    report(&mut r, 2, false, 3400);
-    assert_eq!(r.anchor, Some(3800));
-    assert_eq!(r.position(3799), 2600);
-    assert_eq!(r.position(3900), 2700);
-}
-
-#[test]
-fn pause_wins_during_hold() {
-    let mut r = held();
-    act(&mut r, Pause, 3050);
-    report(&mut r, 1, false, 3200);
-    report(&mut r, 2, false, 3200);
-    assert!(!r.state.playing);
-    assert_eq!(r.position(7000), 2600);
-}
-
-#[test]
-fn seek_invalidates_old_reports_and_allows_tail() {
-    let mut r = held();
-    let stale = sample(&r, false, 3000);
-    act(&mut r, Seek { position: 59500 }, 3100);
-    report(&mut r, 1, false, 3200);
-    r.report(2, stale, 3300);
-    r.tick(3300);
-    assert!(r.anchor.is_none());
-    let mut tail = sample(&r, false, 3400);
-    tail.ahead = 500;
-    r.report(2, tail, 3400);
-    r.tick(3400);
-    assert_eq!(r.anchor, Some(3800));
-    r.tick(4300);
+    assert_eq!(r.position(100), 100);
+    r.tick(3500);
+    assert_eq!(r.position(3500), 3500);
+    act(&mut r, Seek { position: 59500 }, 3600);
+    assert_eq!(r.position(3700), 59600);
+    r.tick(4100);
     assert!(!r.state.playing);
     assert_eq!(r.state.position, DURATION);
     act(&mut r, Play, 4500);
-    assert_eq!(r.state.position, 0);
-    assert!(r.state.playing);
+    assert_eq!(r.position(4600), 100);
 }
 
 #[test]
 fn expired_disconnected_and_rejoining_viewers() {
-    let mut r = held();
-    report(&mut r, 1, false, 3100);
-    let barrier = r.barrier;
-    act(&mut r, Continue { barrier }, 3200);
-    assert_eq!(r.active(), [1]);
+    let mut r = playing();
+    r.leave(2);
     r.join(2, 4000);
-    report(&mut r, 2, false, 4100);
-    assert_eq!(r.position(4100), 3100);
+    r.heartbeat(2, 4100);
+    assert_eq!(r.position(4100), 4100);
     r.leave(1);
-    for now in (5000..14000).step_by(1000) {
-        r.tick(now);
-    }
+    r.tick(14099);
+    assert!(r.state.playing);
     r.tick(14100);
     assert!(r.active().is_empty());
     assert!(!r.state.playing);
     r.join(3, 15000);
-    assert_eq!(r.position(17000), 13100);
+    assert_eq!(r.position(17000), 14100);
 }
 
 #[test]
@@ -187,7 +109,7 @@ fn edits_resolve_by_id_and_stale_operations_cannot_double_advance() {
     act(&mut r, Add, 500);
     act(&mut r, Add, 510);
     r.apply(2, pause, 520).unwrap();
-    assert_eq!(r.state.position, 120);
+    assert_eq!(r.state.position, 520);
     act(
         &mut r,
         Move {
@@ -226,27 +148,11 @@ fn only_server_clock_advances_at_end() {
     act(&mut r, Add, 1000);
     act(&mut r, Add, 1100);
     act(&mut r, Seek { position: 59000 }, 1200);
-    report(&mut r, 1, false, 1300);
-    report(&mut r, 2, false, 1300);
-    let stale = sample(&r, false, 2700);
-    r.tick(2700);
-    r.report(1, stale, 2700);
-    r.tick(2701);
+    r.tick(2200);
+    r.tick(2201);
     assert_eq!(r.state.entry, Some(2));
     assert_eq!(r.state.generation, 3);
-    assert_eq!(r.position(3000), 0);
-}
-
-#[test]
-fn delayed_continue_cannot_evict_peers_from_a_later_hold() {
-    let mut r = held();
-    let old = command(&r, Continue { barrier: r.barrier });
-    act(&mut r, Pause, 3050);
-    act(&mut r, Play, 3100);
-    report(&mut r, 1, false, 3150);
-    assert!(r.apply(1, old, 3200).is_none());
-    assert_eq!(r.active(), [1, 2]);
-    assert_eq!(r.waiting(), [2]);
+    assert_eq!(r.position(3000), 799);
 }
 
 #[test]
@@ -293,6 +199,6 @@ fn durable_dedup_and_paused_checkpoint() {
         .update(0, 1, Some(command(&restored.room, Add)))
         .unwrap();
     assert_eq!(restored.room.state.queue, [1, 2]);
-    assert_eq!(restored.room.position(8000), 2700);
+    assert_eq!(restored.room.position(8000), 3100);
     assert!(!restored.room.state.playing);
 }

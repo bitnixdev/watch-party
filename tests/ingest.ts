@@ -33,6 +33,7 @@ try {
   process.env.WATCH_LIBRARY=library;
   proc=await launch();
   await page.goto(url);
+  await page.click("#toggle-queue");
   await page.waitForSelector("#sources:not([hidden])");
   assert.equal(await page.locator("#source").count(),0);
   await page.fill("#url","https://youtu.be/abcdefgh-_0");
@@ -53,7 +54,7 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll("li.asset").length===2);
   await page.click("#skip");
   await page.waitForFunction(()=>Array.from(document.querySelectorAll("li.asset")).every(li=>li.textContent!.includes("Ready")));
-  assert.equal(requests.length,0);
+  assert(requests.some(r=>r.endsWith("/master.m3u8")));
   assert.match(await page.innerText("#queue"),/144p, 180p/);
   assert.equal((await readdir(join(managed,"sources"))).length,1);
   const artifacts=join(managed,"artifacts");
@@ -64,7 +65,7 @@ try {
   const init=files.filter(f=>f.endsWith("init.mp4"));
   assert.equal(init.length,3);
   const originalTime=(await stat(join(folder,init[0]))).mtimeMs;
-  await page.selectOption("#quality","240");
+  await page.click("#toggle-queue");
   await page.click(".play");
   await page.waitForFunction(()=>document.querySelector("video")!.currentTime>0.35);
   assert.match(await page.innerText("time"),/0:12/);

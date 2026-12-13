@@ -83,7 +83,7 @@ try {
     assert.equal(r.status(),403);
   }
   assert.equal((await anon.post(origin+"/session",{data:{invite:"0".repeat(64)},headers:{Origin:origin}})).status(),403);
-  async function enter(page: typeof a,link:string,saved = ""){
+  async function enter(page: typeof a,link:string,saved = "auto"){
     const urls:string[]=[];
     page.on("request",r=>urls.push(r.url()));
     const result=await page.goto(link);
@@ -100,8 +100,7 @@ try {
     await page.click("#toggle-queue");
     assert(!urls.some(x=>x.includes(link.split("#")[1])));
     assert.equal(await page.inputValue("#quality"),saved);
-    if (saved) await page.waitForSelector(".play:enabled");
-    else assert(!urls.some(x=>x.includes("/hls/")));
+    await page.waitForSelector(".play:enabled");
     const [cookie]=await page.context().cookies();
     assert(cookie.secure && cookie.httpOnly && cookie.sameSite==="Strict" && cookie.name.startsWith("__Host-"));
     assert.equal(await page.evaluate(()=>document.cookie),"");

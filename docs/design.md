@@ -4,7 +4,7 @@ This document describes the intended behavior, including work that is not yet im
 
 ## Product decisions
 
-Two people open one private link, add a few videos and watch together. One might be on fiber and the other on an intermittent metered connection. Both see the same content at the same position, not necessarily at the same resolution. The person on a data plan must be able to choose a limit **before any media downloads**.
+Two people open one private link, add a few videos and watch together. One might be on fiber and the other on an intermittent metered connection. Both see the same content at the same position, not necessarily at the same resolution. Apply saved data limits before loading media.
 
 These decisions are settled:
 
@@ -45,19 +45,15 @@ Persist the ordered queue, current entry, playback generation, desired playing/p
 
 ### Synchronization and buffering
 
-Separate **user intent** from **temporary holds**. A manual pause during buffering must survive all subsequent ready events. A seek during a hold invalidates old readiness and starts a new readiness check at the requested position.
-
-1. Open the player directly. Apply the saved data setting or wait for a selection before requesting media. Start muted and provide a Play fallback if autoplay is blocked. Only joined, active playback clients participate in the barrier. A lobby tab, blocked autoplay or a disconnected browser must not freeze the room.
-2. Report media position, buffered seconds ahead, readiness and stalls approximately once a second and immediately on transitions. Distinguish network stalls from deliberate pauses, seeks and quality switches.
-3. While playing, ignore drift under ~100 ms. For 100 ms–1.5 s drift, apply a local rate near `clamp(1 + 0.08 × (target − actual), 0.95, 1.05)` with pitch preservation where available. Behind speeds up; ahead slows down. Return to 1× when aligned. Avoid acceleration when nearly out of buffer. For larger drift, explicit seeks or reconnects, seek once to the target and wait for readiness. Suppress corrective seeks until the prior seek settles.
-4. Let a short stall recover for ~2 seconds while the client adapts downward. If it persists, freeze shared playback at the coordinator's target. Show who is buffering. Clients align and buffer at that frozen position without advancing. Avoid a deadlock: `ready` means able to resume there, not already playing.
-5. When all active clients have ~3 seconds buffered (or the remaining tail), schedule a common near-future resume if play is still requested. Use hysteresis to prevent rapid stop/start. Expire missing heartbeats after ~10 seconds. For a still-connected but indefinitely stuck viewer, offer **Leave playback** locally and **Continue without waiting** to the group; allow rejoining at the current position.
+1. Open the player directly. Start muted and provide a Play fallback if autoplay is blocked.
+2. Start the shared clock immediately on Play when the source is playable. Never wait for individual viewer buffers. Heartbeats expire after 10 seconds; pause when no viewers remain. A manual pause during source preparation must survive completion.
+3. While playing, ignore drift under ~100 ms. If more than 250 ms behind with at least 250 ms buffered past the target, seek directly there. Otherwise, for 100 ms–1.5 s drift, apply a local rate near `clamp(1 + 0.08 × (target − actual), 0.95, 1.05)` with pitch preservation where available. Behind speeds up; ahead slows down. Return to 1× when aligned. Avoid acceleration when nearly out of buffer. For larger drift, explicit seeks or reconnects, seek once to the target and wait for readiness. Suppress corrective seeks until the prior seek settles and the decoder has data. Recovery may discard downloaded segments after a long stall.
 
 Local volume, mute, subtitles, fullscreen, picture-in-picture, quality and temporary rate corrections never become shared commands. Programmatic `pause`, `play` and `seeked` events must not echo as new user actions. Scrubbing previews locally; commit one shared seek on release.
 
 ## Metered playback
 
-Offer a visible selector with estimated usage per hour and for the remaining duration. Remember the choice locally when possible; handle unavailable storage and fresh Safari private windows. Default to a conservative selection on first visit, not an automatic HD download. Auto without a ceiling is an explicit choice.
+Offer a visible selector with estimated usage per hour and for the remaining duration. Remember the choice locally when possible; handle unavailable storage and fresh Safari private windows. Default to adaptive Auto unless the browser signals Data Saver (240p). Start hls.js on the lowest level; native HLS chooses its own initial rendition.
 
 | Mode | Approx. total kb/s including audio | Decimal MB/hour |
 | --- | ---: | ---: |
@@ -110,17 +106,17 @@ Run workers unprivileged, isolate network fetches from internal services and met
 
 ### 1. First vertical slice — two browsers, one local fixture
 
-Scaffold the flake, Rust service, SQLite schema and minimal browser client. Use a short synthetic timestamped fixture prepared by FFmpeg; no external services. Bind to loopback until authentication exists. Implement the room clock as a deterministic state machine with simulated time tests. Connect two independent browser sessions to the same room. Include a minimal quality gate before loading media.
+Scaffold the flake, Rust service, SQLite schema and minimal browser client. Use a short synthetic timestamped fixture prepared by FFmpeg; no external services. Bind to loopback until authentication exists. Implement the room clock as a deterministic state machine with simulated time tests. Connect two independent browser sessions to the same room. Apply the selected policy before loading media.
 
 - Either client can enqueue, reorder, play, pause, seek and skip. A late join lands at the current position. Concurrent edits, duplicate commands and duplicate end notifications cannot corrupt order or double-advance.
-- Test brief stalls, sustained stalls, rate correction in both directions, manual pause during a hold, seek during a hold, disconnect and rejoin. After settling on a healthy network aim for <250 ms observed drift; measure with the timestamped fixture.
+- Test brief stalls, sustained stalls, rate correction in both directions, manual pause or seek during a local stall, disconnect and rejoin. After settling on a healthy network aim for <250 ms observed drift; measure with the timestamped fixture.
 - Restart restores the queue and position paused. No media request before join. Document how to run the two-client demo and tests.
 
 ### 2. Adaptive delivery, data limits and phone/tablet support
 
 Produce audio-only and at least two aligned video variants, then expand the ladder. Test a fast client and a throttled client together. Inspect network requests in Safari (including Private Browsing) and an hls.js browser: no over-cap variants, no video in audio-only mode, no next-item downloads, and no transport echo on quality changes. Compare byte counts against estimates.
 
-Test on real phones and tablets in Safari on iOS/iPadOS and Chrome on Android. In portrait and landscape, verify that viewers can choose a data limit before any media loads, join playback, scrub and manage the queue by touch. Check that backgrounding or locking a device does not leave the group waiting indefinitely and that returning viewers can rejoin at the current position.
+Test on real phones and tablets in Safari on iOS/iPadOS and Chrome on Android. In portrait and landscape, verify that viewers can change their data limit, join playback, scrub and manage the queue by touch. Check that returning viewers rejoin at the current position after backgrounding or locking a device.
 
 ### 3. Durable ingestion, cache and previews
 

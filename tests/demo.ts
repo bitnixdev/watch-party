@@ -43,29 +43,27 @@ try {
   const a = await browser.newPage();
   const b = await browser.newPage({viewport:{width:390,height:844}});
   const pages = [a,b];
-  const media = new Set<Page>();
   for (const page of pages) {
     page.setDefaultTimeout(10000);
     page.on("pageerror", error => console.error(error.message));
     page.on("response", response => {
       if (response.status() >= 400) console.error(response.status(), response.url());
     });
-    page.on("request", req => { if (req.url().includes("/hls/")) media.add(page); });
     await page.goto(url);
-    await page.waitForSelector("#quality:enabled");
+    await page.waitForSelector(".play:enabled");
+    await page.click("#toggle-queue");
     assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   }
-  assert.equal(media.size, 0);
   await Promise.all(pages.map(page => page.click(".add")));
   await a.waitForSelector("#queue li:nth-child(3)");
   await a.click('[aria-label="Up test clip 3"]');
   await b.waitForSelector('#queue li:nth-child(2) [aria-label="Down test clip 3"]');
-  await a.selectOption("#quality","240");
+  await a.click("#toggle-queue");
+  await b.goto("about:blank");
   await a.click(".play");
   await at(a,1,true);
   await Bun.sleep(2000);
-  assert(!media.has(b));
-  await b.selectOption("#quality","240");
+  await b.goto(url);
   await at(b,1,true);
   await Bun.sleep(1200);
   assert((await position(b)) > 2);
@@ -78,13 +76,15 @@ try {
   console.log("Late-join absolute drift (ms):", drift);
   assert(Math.max(...drift) < 250);
   // Simulate a decoder waiting for data even though this tiny file may
-  // already be fully cached. Exercise the actual browser reporting path.
+  // already be fully cached. The other viewer must keep playing.
   await a.evaluate(() => {
     const v = document.querySelector("video")!;
     Object.defineProperty(v, "readyState", {configurable:true,value:2});
     v.dispatchEvent(new Event("waiting"));
   });
-  await b.waitForFunction(() => document.querySelector("#status")!.textContent!.includes("Waiting for viewer"));
+  const before = await position(b);
+  await b.waitForFunction(t=>document.querySelector("video")!.currentTime>t+3.2,before);
+  assert(!(await b.innerText("#status")).includes("Waiting"));
   await b.click(".play");
   await a.evaluate(() => {
     const v = document.querySelector("video")!;

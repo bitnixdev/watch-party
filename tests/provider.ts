@@ -40,6 +40,7 @@ console.log("A <video> & title");
   const p=await browser.newPage();
   p.setDefaultTimeout(14000);
   await p.goto(url);
+  await p.click("#toggle-queue");
   async function enqueue(source:string) {
     await p.fill("#url",source);
     await p.click("#fetch");

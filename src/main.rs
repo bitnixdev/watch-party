@@ -18,7 +18,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use room::{Command, Report};
+use room::Command;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -50,7 +50,7 @@ enum Input {
         name: String,
     },
     Leave,
-    Report(Report),
+    Report,
     #[serde(skip)]
     Recheck(String),
     #[serde(skip)]
@@ -108,8 +108,7 @@ fn snapshot(store: &Store, sessions: &media::Sessions) -> String {
     json!({"type":"state","room":{"generation":s.generation,"entry":s.entry,"position":s.position,
         "revision":s.revision,"playing":s.playing,"current":current},
         "queue":ui::queue(r),"downloads":r.catalog.library.downloads,"duration":r.duration(),"policies":policies,
-        "anchor":r.anchor,"barrier":r.barrier,
-           "active":r.active(),"names":r.names(),"waiting":if r.anchor.is_none() { r.waiting() } else { vec![] }})
+        "anchor":r.anchor,"active":r.active(),"names":r.names()})
     .to_string()
 }
 
@@ -131,7 +130,6 @@ fn coordinate(
         let now = millis(start);
         let revision = store.room.state.revision;
         let active = store.room.active();
-        let waiting = store.room.waiting();
         let mut viewer = 0;
         let mut reply = None;
         let mut command = None;
@@ -146,7 +144,7 @@ fn coordinate(
                 }
                 Input::Rename { name } => renamed = store.room.rename(viewer, &name),
                 Input::Leave => store.room.leave(viewer),
-                Input::Report(r) => store.room.report(viewer, r, now),
+                Input::Report => store.room.heartbeat(viewer, now),
                 Input::Lookup { link, tx } => {
                     let _ = tx.send(store.room.catalog.lookup(&link));
                 }
@@ -168,11 +166,7 @@ fn coordinate(
         worker.poll(&mut store.room.catalog, &store.room.state);
         let ok = store.update(now, viewer, command)?;
         // An idle clock tick or heartbeat shouldn't serialize the whole queue.
-        if revision != store.room.state.revision
-            || renamed
-            || active != store.room.active()
-            || (store.room.anchor.is_none() && waiting != store.room.waiting())
-        {
+        if revision != store.room.state.revision || renamed || active != store.room.active() {
             ink.sync(store.room.state.entry, store.room.active());
             states.send_replace(snapshot(&store, &sessions));
         }
