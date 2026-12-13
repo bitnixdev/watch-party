@@ -98,9 +98,13 @@ try {
   assert(await page.locator("video").evaluate(v=>!(v as HTMLVideoElement).paused));
   assert(!(await page.innerText("footer")).includes("Confirming"));
   await page.waitForFunction(() => document.querySelector("video")!.currentTime > 0.5);
-  await page.click(".play");
+  assert(await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>(".play")!.click();
+    return !!document.querySelector("#seek:enabled[inert]");
+  }));
   await page.waitForFunction(() => document.querySelector("video")!.paused);
   await page.waitForSelector("#skip:enabled");
+  assert.equal(await page.getAttribute("#seek","inert"),null);
   assert.equal(operations.length,6);
   await page.evaluate(()=>{
     const play=document.querySelector<HTMLButtonElement>(".play")!;

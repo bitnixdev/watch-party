@@ -534,7 +534,7 @@ document.addEventListener("keydown", e => {
     if ((e.target as HTMLElement).closest("button:focus-visible")) return;
     e.preventDefault();
     if (!e.repeat) play.click();
-  } else if ((e.key === "," || e.key === ".") && !seek.disabled) {
+  } else if ((e.key === "," || e.key === ".") && !seek.disabled && !seek.inert) {
     e.preventDefault();
     command("step", {forward:e.key === "."});
   }
@@ -741,7 +741,9 @@ function render() {
   const toggle = transport?.playback;
   const playing = joined && (toggle && toggle.entry === room?.entry ? toggle.desired : !!room?.playing);
   play.disabled = empty || (joined ? !active : !delivery.available) || (!!transport && !toggle);
-  seek.disabled = !joined || play.disabled || !!transport || preparing || !delivery.available;
+  seek.disabled = !joined || play.disabled || preparing || !delivery.available;
+  // Block seeks during a toggle without flashing the native disabled track.
+  seek.inert = !!toggle;
   skip.disabled = empty || !!transport;
   skip.classList.toggle("busy", !empty && !!transport);
   play.ariaPressed = String(playing);
