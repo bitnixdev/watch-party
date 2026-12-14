@@ -114,6 +114,7 @@ struct Service {
     clients: Arc<tokio::sync::Semaphore>,
     transfers: Arc<tokio::sync::Semaphore>,
     sessions: media::Sessions,
+    uploads: ingest::upload::Transfers,
     events: mpsc::SyncSender<Event>,
     state: watch::Receiver<String>,
     stats: watch::Receiver<Stats>,
@@ -562,6 +563,7 @@ async fn main() -> Result<()> {
     let service = Service {
         access: access::Access::new(database),
         origin: origin.clone(),
+        uploads: ingest::upload::Transfers::new(),
         sessions,
         start,
         events,

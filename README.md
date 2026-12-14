@@ -44,7 +44,7 @@ WATCH_LIBRARY=/absolute/path/to/videos nix run github:bitnixdev/watch-party -- d
 
 Keep the working directory outside the library. At startup, Watch Party lists MP4, M4V, MOV, MKV, WebM and AVI files directly inside the approved directory. It ignores symlinks and subdirectories.
 
-Drop one or more video or audio files anywhere in the room, or choose **Upload** in the playlist. Keep the tab open while files upload in order. Each successful upload adds a playlist entry. Identical files share the original title, stored file and prepared media, even under different filenames. The server accepts up to 16 GiB per file; a proxy may impose a smaller limit.
+Drop one or more video or audio files anywhere in the room, or choose **Upload** in the playlist. Files upload in order. Tap **Cancel** to stop a transfer, then **Resume** to continue from the last completed 4 MiB chunk. Before the first chunk completes, tap **Retry**. Keep the tab open: unfinished uploads expire after an hour of inactivity or a server restart. Each successful upload adds a playlist entry. Identical files share the original title, stored file and prepared media, even under different filenames. The server accepts up to 16 GiB per file; a proxy may impose a smaller limit.
 
 Open **Library** to search local videos by title and click **Add**. Open **Recently removed** to search the removal history, newest first, and click **Restore** to append a video to the queue. Neither dialog changes the link you’re typing.
 

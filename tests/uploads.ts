@@ -32,10 +32,11 @@ try {
         !document.querySelector("#uploads")!.textContent?.includes("2 waiting")) throw Error("Missing upload queue");
   },dataTransfer);
   await page.waitForSelector("#uploads progress",{state:"hidden"});
-  await page.waitForSelector("#uploads button");
+  const dismiss = page.getByRole("button",{name:"Dismiss",exact:true});
+  await dismiss.waitFor();
   assert.match(await page.innerText("#uploads"),/Document.txt/);
   assert.match(await page.innerText("#uploads"),/Broken.mp4/);
-  await page.click("#uploads button");
+  await dismiss.click();
   await page.click("#toggle-queue");
   const chooser = page.waitForEvent("filechooser");
   await page.setViewportSize({width:375,height:680});
@@ -44,6 +45,39 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll("li.asset small[title*='Ready']").length === 3);
   assert.deepEqual(statuses,[201,415,201,201]);
   assert.equal((await readdir(join(dir,".watch-party/sources"))).length,2);
+  // Interrupt the second chunk, then verify the first is not retransmitted.
+  const large = join(dir,"Long.wav");
+  assert.equal(Bun.spawnSync(["ffmpeg","-loglevel","error","-f","lavfi","-i","sine=duration=110",large]).exitCode,0);
+  const offsets:number[] = [];
+  const lostReplies:number[] = [];
+  await page.route("**/upload", async route => {
+    offsets.push(Number(route.request().headers()["x-upload-offset"]));
+    if (offsets.length === 1 || offsets.length === 3) return;
+    if (offsets.length === 5) {
+      lostReplies.push((await route.fetch()).status());
+      await route.abort();
+    } else await route.continue();
+  });
+  const pick = page.waitForEvent("filechooser");
+  await page.click("#upload");
+  const second = page.waitForRequest(req => req.headers()["x-upload-offset"] === String(4<<20));
+  const first = page.waitForRequest(req => req.headers()["x-upload-offset"] === "0");
+  await (await pick).setFiles(large);
+  await first;
+  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await second;
+  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByRole("button",{name:"Resume",exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll("li.asset").length === 4);
+  // The final reply was lost after commit: retry must not enqueue twice.
+  await page.getByRole("button",{name:"Resume",exact:true}).click();
+  await page.waitForSelector("#uploads",{state:"hidden"});
+  assert.deepEqual(lostReplies,[201]);
+  assert.deepEqual(offsets,[0,0,4<<20,4<<20,8<<20,8<<20]);
+  assert.equal(await page.locator("li.asset").count(),4);
+  const digest = new Bun.CryptoHasher("sha256").update(await Bun.file(large).bytes()).digest("hex");
+  assert.deepEqual(await Bun.file(join(dir,".watch-party/sources",digest)).bytes(),await Bun.file(large).bytes());
   await page.click("#toggle-queue");
   await page.setViewportSize({width:1280,height:720});
   await page.click("#skip");

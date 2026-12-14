@@ -190,7 +190,7 @@ in {
           extraConfig = ''
             proxy_set_header Host $host;
             proxy_http_version 1.1;
-            client_max_body_size 16g;
+            client_max_body_size 4m;
             proxy_request_buffering off;
             proxy_read_timeout 90s;
             access_log off;

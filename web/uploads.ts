@@ -55,16 +55,22 @@ dismiss.onclick = () => {
   dismiss.hidden = true;
   if (!queue.length) panel.hidePopover();
 };
-panel.append(label, progress, errors, dismiss);
+const cancel = document.createElement("button");
+cancel.textContent = "Cancel";
+panel.append(label, progress, cancel, errors, dismiss);
 document.body.append(panel);
 
-const queue: File[] = [];
+type Upload = { file: File; id: string; offset: number };
+const chunkSize = 4 * 1024 * 1024;
+const queue: Upload[] = [];
 function enqueue(batch: File[]) {
   if (!batch.length) return;
   const idle = !queue.length;
   for (const file of batch) {
-    if (/^(audio|video)\//.test(file.type) ||
-        /\.(mp4|m4v|mov|mkv|webm|avi|mp3|m4a|flac|ogg|oga|opus|wav|aac|aiff?)$/i.test(file.name)) queue.push(file);
+    if (!file.size) report(file, "This file is empty.");
+    else if (/^(audio|video)\//.test(file.type) ||
+        /\.(mp4|m4v|mov|mkv|webm|avi|mp3|m4a|flac|ogg|oga|opus|wav|aac|aiff?)$/i.test(file.name))
+      queue.push({file, id:crypto.randomUUID(), offset:0});
     else report(file, "Choose an audio or video file.");
   }
   if (!panel.matches(":popover-open")) panel.showPopover();
@@ -75,46 +81,82 @@ function enqueue(batch: File[]) {
 function describe() {
   const waiting = queue.length - 1;
   const stage = progress.value === 1 ? "Checking" : "Uploading";
-  label.textContent = stage + (waiting ? ` · ${waiting} waiting` : "") + " — " + queue[0].name;
+  label.textContent = stage + (waiting ? ` · ${waiting} waiting` : "") + " — " + queue[0].file.name;
 }
 
-function report(file: File, reason: string) {
+function report(file: File, reason: string, upload?: Upload) {
   const issue = document.createElement("div");
   issue.textContent = file.name + ": " + reason;
+  if (upload) {
+    const retry = document.createElement("button");
+    retry.textContent = upload.offset ? "Resume" : "Retry";
+    if (upload.offset) issue.append(` ${Math.floor(100 * upload.offset / file.size)}% saved.`);
+    retry.onclick = () => {
+      issue.remove();
+      dismiss.hidden = !errors.childElementCount;
+      queue.push(upload);
+      if (queue.length === 1) next();
+      else describe();
+    };
+    issue.append(retry);
+  }
   errors.append(issue);
   dismiss.hidden = false;
 }
 
 function next() {
-  label.hidden = progress.hidden = !queue.length;
+  label.hidden = progress.hidden = cancel.hidden = !queue.length;
   dismiss.hidden = !errors.childElementCount;
   if (!queue.length) {
+    cancel.onclick = null;
     if (dismiss.hidden) panel.hidePopover();
     return;
   }
-  const file = queue[0];
-  progress.value = 0;
+  const upload = queue[0];
+  const {file, offset, id} = upload;
+  const end = Math.min(offset + chunkSize, file.size);
+  progress.value = offset / file.size;
+  cancel.disabled = false;
   describe();
   const xhr = new XMLHttpRequest();
   xhr.open("POST", "/upload");
   xhr.setRequestHeader("X-Upload-Name", encodeURIComponent(file.name));
+  xhr.setRequestHeader("X-Upload-Id", id);
+  xhr.setRequestHeader("X-Upload-Offset", String(offset));
+  xhr.setRequestHeader("X-Upload-Size", String(file.size));
+  let cancelled = false;
+  cancel.onclick = () => {
+    cancelled = true;
+    xhr.abort();
+  };
   xhr.upload.onprogress = event => {
-    if (event.lengthComputable) progress.value = event.loaded / event.total;
-    if (progress.value === 1) describe();
+    progress.value = (offset + event.loaded) / file.size;
+    if (progress.value === 1) {
+      cancel.disabled = true;
+      describe();
+    }
   };
   xhr.onloadend = () => {
-    if (xhr.status !== 201) {
-      const reason: Record<number,string> = {
-        401: "Reopen your invitation to upload.",
-        413: "File exceeds the upload limit.",
-        415: "Unreadable or unsupported media.",
-        429: "Server busy. Try again shortly.",
-        507: "Not enough server storage.",
-      };
-      report(file, reason[xhr.status] ?? "Upload failed. Try again.");
+    if (xhr.status === 204 && end < file.size) {
+      upload.offset = end;
+    } else {
+      queue.shift();
+      if (xhr.status !== 201) {
+        const reason: Record<number,string> = {
+          0: cancelled ? "Cancelled." : "Upload interrupted.",
+          401: "Reopen your invitation to upload.",
+          410: "Upload expired. Retry from the start.",
+          413: "File exceeds the upload limit.",
+          415: "Unreadable or unsupported media.",
+          429: "Server busy. Try again shortly.",
+          507: "Not enough server storage.",
+        };
+        if (xhr.status === 410) upload.offset = 0;
+        const retryable = ![400,401,403,413,415].includes(xhr.status);
+        report(file, reason[xhr.status] ?? "Upload failed.", retryable ? upload : undefined);
+      }
     }
-    queue.shift();
     next();
   };
-  xhr.send(file);
+  xhr.send(file.slice(offset, end));
 }

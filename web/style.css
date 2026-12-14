@@ -253,6 +253,9 @@ body button.add { width: 100%; color: var(--ink); background: transparent; borde
 #uploads progress:not([hidden]) { display: block; width: 100%; margin-top: 6px; height: 8px; }
 #uploads small { max-height: 25dvh; overflow: auto; color: #ffbcb8; }
 #uploads small div { margin-bottom: 8px; }
+#uploads button { margin-top: 8px; }
+#uploads small button { margin-inline-start: 8px; }
+#uploads > button:first-of-type { margin-right: 8px; }
 .browse { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .browse button { flex: 1 0 auto; font-size: 14px; padding-inline: 9px; }
 #picker { width: min(540px, 100% - 24px); }
