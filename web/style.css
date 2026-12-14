@@ -76,14 +76,17 @@ footer {
   transition: opacity 180ms ease-out;
 }
 .watching.idle:not(.queue-open, :has(:focus-visible, #loading:not([hidden]), #draw[aria-pressed=true], #notice:not(:empty), #playback-toast:not(:empty), :popover-open)) {
-  & footer:not(:hover) { opacity: .24; }
-  @media (pointer: coarse) {
-    /* Leave the grid without removing keyboard access. Touch hover can stick. */
-    &.fills-height footer {
-      position: fixed; inset: auto 0 0; opacity: 0; pointer-events: none;
+  @media (orientation: portrait), (height > 500px), (width > 960px) {
+    & footer:not(:hover) { opacity: .24; }
+    @media (pointer: coarse) {
+      /* Leave the grid without removing keyboard access. Touch hover can stick. */
+      &.fills-height footer {
+        position: fixed; inset: auto 0 0; opacity: 0; pointer-events: none;
+      }
     }
   }
 }
+#toggle-controls { display: none; }
 footer:hover, footer:focus-within { transition: none; }
 #seek { width: 100%; min-width: 0; margin: 0; height: var(--rail); cursor: pointer; }
 time, #viewer-count { font-size: 13px; white-space: nowrap; }
@@ -335,5 +338,42 @@ body:has(#picker[open]) { overflow: hidden; }
 @media (max-height: 500px) {
   footer { --size: 34px; --rail: 24px; padding-bottom: max(4px, env(safe-area-inset-bottom)); }
   #playlist { padding-block: 12px; }
+}
+/* In phone landscape the transport takes width, never video height. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 960px) {
+  main { grid-template-rows: minmax(0, 1fr); }
+  #playlist { grid-area: 1 / 1; justify-self: end; z-index: 2; max-width: 100%; }
+  footer {
+    --size: 44px; --rail: 36px;
+    grid-area: 1 / 2; width: 228px; padding: 6px 56px 6px 12px;
+    grid-template: auto / repeat(3, minmax(0, 1fr));
+    gap: 4px; place-content: safe center; justify-items: center; overflow-y: auto;
+  }
+  .bar { display: contents; }
+  /* Keep both buttons within reach even if the other controls need to scroll. */
+  .bar .play, #toggle-controls {
+    display: grid; position: fixed; right: 6px; top: calc(50% - 48px);
+  }
+  #toggle-controls { top: calc(50% + 4px); }
+  #toggle-controls[aria-expanded=true] svg { transform: rotate(180deg); }
+  .now-playing, #notice, #seek, time, #quality { grid-column: 1 / -1; }
+  .now-playing, #notice {
+    position: static; width: 100%; margin: 0; text-align: center; order: -2;
+  }
+  #seek { height: var(--size); }
+  time { order: -1; }
+  #viewer-count { min-height: var(--size); min-width: var(--size); justify-content: center; }
+  #quality { order: 1; margin: 0; width: 100%; height: var(--size); }
+  #preview { position: fixed; left: auto; right: 236px; bottom: 50%; transform: translateY(50%); }
+  #settings, #qualities { right: 56px; bottom: 8px; max-width: calc(100vw - 64px); max-height: calc(100dvh - 16px); }
+
+  footer:has(#toggle-controls[aria-expanded=false]) {
+    width: 56px; padding: 0;
+    & :is(#seek, time, #viewer-count, #status, .bar button:not(.play, #toggle-controls)) { display: none; }
+    & :is(.now-playing, #notice) {
+      position: fixed; bottom: 8px; left: 8px; top: auto; width: auto; max-width: calc(100vw - 72px);
+      background: #0b1014; pointer-events: none;
+    }
+  }
 }
 @media (prefers-reduced-motion: reduce) { footer { transition: none; } }

@@ -116,6 +116,12 @@ function showQueue(open: boolean) {
   el("#playlist").hidden = !open;
 }
 showQueue(false);
+const controls = button("#toggle-controls");
+controls.onclick = () => {
+  const open = controls.ariaExpanded !== "true";
+  controls.ariaExpanded = String(open);
+  if (!open) showQueue(false);
+};
 queueToggle.onclick = () => showQueue(!!el("#playlist").hidden);
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !el("#playlist").hidden && !picker.open && !identity.open && !document.querySelector(":popover-open")) {

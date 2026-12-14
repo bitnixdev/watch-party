@@ -446,6 +446,13 @@ struct Bar {
     play: Icon,
     #[el(
         button,
+        id = "toggle-controls",
+        bluth::attr::custom("aria-label", "Playback controls"),
+        bluth::attr::custom("aria-expanded", "false")
+    )]
+    toggle_controls: Icon,
+    #[el(
+        button,
         id = "skip",
         title = "Next video",
         bluth::attr::custom("aria-label", "Next video")
@@ -788,6 +795,7 @@ pub async fn page() -> impl IntoResponse {
                     resting: Glyph::new("M6 4L20 12 6 20Z"),
                     pressed: Some(Glyph::new("M6 4H9V20H6ZM15 4H18V20H15Z")),
                 },
+                toggle_controls: icon("M15 5L8 12L15 19"),
                 skip: icon("M5 5L16 12 5 19ZM19 5V19"),
                 sound: Icon {
                     resting: Glyph::new("M3 9H7L12 5V19L7 15H3ZM16 10L21 15M16 15L21 10"),

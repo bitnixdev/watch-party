@@ -117,6 +117,20 @@ try {
   assert.equal((await fetch(url+master)).status,404);
   assert.equal(await fast.locator("video").evaluate(v=>(v as HTMLVideoElement).videoHeight),144);
   await slow.setViewportSize({width:844,height:390});
+  const rail = slow.locator("#toggle-controls");
+  const pictureWidth = () => slow.locator("video").evaluate(video => {
+    const rect = video.getBoundingClientRect();
+    if (document.body.scrollWidth > innerWidth || rect.left !== 0 || rect.right !== document.querySelector("footer")!.getBoundingClientRect().left ||
+        rect.height !== innerHeight) throw new Error("Video must fill the space beside the controls");
+    return rect.width;
+  });
+  const collapsed = await pictureWidth();
+  assert(collapsed > 760);
+  assert(await slow.isHidden("#seek"));
+  await rail.tap();
+  assert.equal(await rail.getAttribute("aria-expanded"),"true");
+  assert(await slow.isVisible("#seek"));
+  assert(await pictureWidth() < collapsed);
   await slow.tap("#fullscreen");
   await slow.waitForSelector('#fullscreen[aria-pressed="true"]');
   assert(await slow.evaluate(()=>document.fullscreenElement === document.documentElement));
@@ -124,30 +138,35 @@ try {
   await slow.waitForSelector('#fullscreen[aria-pressed="false"]');
   assert(await slow.evaluate(()=>!document.fullscreenElement));
   await fast.setViewportSize({width:768,height:1024});
-  for (const page of [fast,slow]) {
-    assert(await page.evaluate(()=>{
-      const video=document.querySelector("video")!.getBoundingClientRect();
-      const footer=document.querySelector("footer")!.getBoundingClientRect();
-      const bar=document.querySelector(".bar")!;
-      return document.body.scrollWidth<=innerWidth && video.bottom<=footer.top &&
-        bar.scrollWidth<=bar.clientWidth && footer.height<=100;
-    }));
-  }
+  await slow.tap("#toggle-queue");
+  assert(await slow.isVisible("#playlist"));
+  await rail.tap();
+  assert(await slow.isHidden("#playlist"));
+  assert.equal(await pictureWidth(),collapsed);
+  assert(await fast.evaluate(()=>{
+    const video=document.querySelector("video")!.getBoundingClientRect();
+    const footer=document.querySelector("footer")!.getBoundingClientRect();
+    const bar=document.querySelector(".bar")!;
+    return document.body.scrollWidth<=innerWidth && video.bottom<=footer.top &&
+      bar.scrollWidth<=bar.clientWidth && footer.height<=100;
+  }));
   await Bun.sleep(1800);
   const positions=await Promise.all([slow,fast].map(p=>p.locator("video").evaluate(v=>(v as HTMLVideoElement).currentTime)));
   console.log("After audio-only and back:",positions);
   assert(Math.abs(positions[0]-positions[1])<0.25);
   assert.deepEqual(a.commands,[]);
   assert.deepEqual(b.commands,["play"]);
-  // The same clip can use the full landscape height, but not the portrait height.
-  await slow.waitForFunction(() => document.querySelector("video")!.clientHeight === innerHeight);
+  await slow.waitForSelector("body.idle");
+  assert(await slow.locator("footer").evaluate(f => getComputedStyle(f).opacity === "1"));
   await fast.waitForSelector("body.idle");
   assert(await fast.evaluate(() => document.querySelector("video")!.clientHeight < innerHeight));
+  // Larger touch layouts still hide the bottom bar and restore it on tap or pause.
+  await slow.setViewportSize({width:1024,height:540});
+  await slow.waitForFunction(() => document.querySelector("video")!.clientHeight === innerHeight);
   await slow.tap("video");
-  assert(await slow.evaluate(() => {
-    const video = document.querySelector("video")!;
-    return !video.paused && video.clientHeight < innerHeight;
-  }));
+  assert(await slow.evaluate(() => document.querySelector("video")!.clientHeight < innerHeight));
+  await slow.setViewportSize({width:844,height:390});
+  await rail.tap();
   await chooseQuality(slow,"audio");
   await playing(slow,true);
   const audioMaster=a.requests.findLast(p=>p.endsWith("master.m3u8"))!;
@@ -157,10 +176,10 @@ try {
   assert.equal(await fast.getAttribute("#quality","value"),"144");
   await fast.tap(".play");
   await playing(fast,false);
-  await fast.setViewportSize({width:844,height:390});
+  await fast.setViewportSize({width:1024,height:540});
   await fast.waitForFunction(() => document.querySelector("video")!.clientHeight === innerHeight);
   await slow.waitForSelector("body.idle");
-  assert(await slow.evaluate(() => document.querySelector("video")!.clientHeight < innerHeight));
+  assert.equal(await slow.locator("footer").evaluate(f => getComputedStyle(f).opacity),"1");
   await slow.tap(".play");
   await fast.waitForFunction(() => {
     const video = document.querySelector("video")!;

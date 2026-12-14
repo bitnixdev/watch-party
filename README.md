@@ -18,9 +18,13 @@ From a checkout, use `nix run . -- demo`. The first build generates a timestampe
 2. In one window, click **Play** to start the room.
 3. Click **Play** in the other window a few seconds later to catch up with sound. Compare the timecodes, seek in either window, or change quality in just one.
 
-The timeline and controls sit below the video, never on top of it. Use the speaker to toggle sound, or adjust the volume slider on desktop. Toggle the **Playlist** pane from the bottom controls, or press Escape to hide it. Controls dim during playback. On touchscreens, they hide after a few seconds if the video can fill the screen height. Tap the video to bring them back. Pausing from either device also restores them.
+On phones in landscape, **Play/Pause** stays on the right. Tap the arrow below it to show or hide the timeline and other controls. The video stays centered in the remaining space.
 
-Tap **Fullscreen** at the far right to hide the browser controls. Tap it again to return. On iPhones that only support fullscreen video, start playback first, then tap **Fullscreen**. The native player’s controls don’t change playback for the room. Use its close button to return to the shared controls and drawings.
+On taller screens the controls sit below the video and dim during playback. On touchscreens, they hide after a few seconds if the video can fill the screen height. Tap the video to bring them back. Pausing from either device also restores them.
+
+Use the speaker to toggle sound, or adjust the volume slider on desktop. Toggle the **Playlist** pane from the controls, or press Escape to hide it.
+
+Tap **Fullscreen** to hide the browser controls. Tap it again to return. On iPhones that only support fullscreen video, start playback first, then tap **Fullscreen**. The native player’s controls don’t change playback for the room. Use its close button to return to the shared controls and drawings.
 
 Press **Space** to play or pause. **,** and **.** pause the room and step backward or forward by roughly one frame (using the average rate for variable-rate video). Select a playlist item before joining, or use **Play** on any item after joining to start it for everyone without reordering. Scrubbing shows thumbnails automatically when available in video mode.
 
