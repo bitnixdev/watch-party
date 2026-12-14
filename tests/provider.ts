@@ -18,6 +18,16 @@ try {
   const bin=join(dir,"bin");
   await mkdir(bin);
   const calls=join(dir,"calls");
+  await writeFile(join(bin,"curl"),`#!/usr/bin/env bun
+import {copyFileSync} from "node:fs";
+const url = process.argv.at(-1);
+if (url === "https://cdn.syndication.twimg.com/tweet-result?id=777&token=1") {
+  console.log(JSON.stringify({text:"Test slide", mediaDetails:[1,2].map(n =>
+    ({type:"photo",media_url_https:"https://pbs.twimg.com/media/slide"+n+".png"}))}));
+} else if (url === "https://pbs.twimg.com/media/slide2.png?name=orig") {
+  copyFileSync(process.env.COVER,process.argv[process.argv.indexOf("-o")+1]);
+} else process.exit(1);
+`,{mode:0o755});
   await writeFile(join(bin,"yt-dlp"),`#!/usr/bin/env bun
 import {appendFileSync,copyFileSync} from "node:fs";
 if (process.argv.includes("--simulate")) {
@@ -128,6 +138,9 @@ console.log("A <video> & title");
   await enqueue("https://vm.tiktok.com/ZTest123/");
   await enqueue("https://www.facebook.com/reel/123456789/");
   await p.waitForFunction(()=>document.querySelectorAll('li.asset small[title*="Ready"]').length===7);
+  await enqueue("https://twitter.com/demo/status/777/photo/2");
+  await p.waitForFunction(()=>document.querySelectorAll('li.asset small[title*="Ready"]').length===8);
+  assert.match(await p.innerText("#queue"),/Photo 2: Test slide/);
   const downloads:string[][]=(await readFile(calls,"utf8")).trim().split("\n").slice(3).map(line=>JSON.parse(line));
   assert.deepEqual(downloads.map(argv=>argv.at(-1)).sort(), [
     "https://x.com/i/status/123456789",

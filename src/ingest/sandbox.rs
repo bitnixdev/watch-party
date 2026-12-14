@@ -93,8 +93,8 @@ fn worker(program: &str, source: Option<&Path>, dest: Option<&Path>, gpu: bool) 
         "PATH",
         path,
     ]);
-    if program == "yt-dlp" {
-        // Only the downloader needs host DNS and TLS roots.
+    if matches!(program, "yt-dlp" | "curl") {
+        // Only downloaders need host DNS and TLS roots.
         cmd.args(["--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf"]);
         let cert = "/etc/ssl/certs/ca-certificates.crt";
         cmd.args(["--ro-bind", cert, cert, "--setenv", "SSL_CERT_FILE", cert]);

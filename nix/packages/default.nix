@@ -7,6 +7,7 @@
   sqlite,
   ffmpeg,
   yt-dlp,
+  curl,
   makeWrapper,
   stdenv,
   bubblewrap,
@@ -34,11 +35,11 @@ in
     '';
     env = lib.optionalAttrs stdenv.hostPlatform.isLinux {
       WATCH_BWRAP = "${bubblewrap}/bin/bwrap";
-      WATCH_WORKER_PATH = lib.makeBinPath [ffmpeg yt-dlp];
+      WATCH_WORKER_PATH = lib.makeBinPath [ffmpeg yt-dlp curl];
     };
     nativeBuildInputs = [bun ffmpeg pkg-config makeWrapper];
     postInstall = ''
-      wrapProgram "$out/bin/watch-party" --prefix PATH : ${lib.makeBinPath [ffmpeg yt-dlp]}
+      wrapProgram "$out/bin/watch-party" --prefix PATH : ${lib.makeBinPath [ffmpeg yt-dlp curl]}
     '';
     buildInputs = [sqlite];
     WATCH_FONT = "${dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";

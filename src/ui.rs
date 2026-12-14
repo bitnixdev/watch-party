@@ -626,7 +626,7 @@ struct Sources {
         input,
         id = "url",
         type = "url",
-        placeholder = "Paste a video link",
+        placeholder = "Paste a video or post link",
         autocomplete = "off",
         bluth::attr::custom("autocorrect", "off"),
         bluth::attr::custom("autocapitalize", "none"),
@@ -649,7 +649,7 @@ struct Browse {
     #[el(
         button,
         id = "upload",
-        title = "Choose files or drop audio or video anywhere"
+        title = "Choose files or drop images, audio or video anywhere"
     )]
     upload: &'static str,
     #[el(button, id = "library", bluth::attr::custom("aria-haspopup", "dialog"))]

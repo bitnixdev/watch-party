@@ -48,6 +48,8 @@ pub struct Asset {
     pub fps: f64,
     width: u32,
     height: u32,
+    #[serde(default)]
+    still: bool,
     audio: bool,
     pub tracks: Vec<Track>,
     pub preview: bool,
@@ -69,6 +71,7 @@ impl Asset {
             fps: 0.,
             width: 0,
             height: 0,
+            still: false,
             audio: false,
             tracks: vec![],
             preview: false,

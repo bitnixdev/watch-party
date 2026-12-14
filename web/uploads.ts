@@ -1,7 +1,7 @@
 const files = document.createElement("input");
 files.type = "file";
 files.multiple = true;
-files.accept = "video/*,audio/*,.mkv,.m4a,.flac,.opus";
+files.accept = "video/*,audio/*,image/jpeg,image/png,image/webp,.mkv,.m4a,.flac,.opus";
 document.querySelector<HTMLButtonElement>("#upload")!.onclick = () => files.click();
 files.onchange = () => {
   enqueue(Array.from(files.files!));
@@ -11,7 +11,7 @@ files.onchange = () => {
 const overlay = document.createElement("div");
 overlay.id = "drop-media";
 overlay.popover = "manual";
-overlay.textContent = "Drop audio or video to add to the playlist";
+overlay.textContent = "Drop images, audio or video to add to the playlist";
 document.body.append(overlay);
 
 let depth = 0;
@@ -68,10 +68,10 @@ function enqueue(batch: File[]) {
   const idle = !queue.length;
   for (const file of batch) {
     if (!file.size) report(file, "This file is empty.");
-    else if (/^(audio|video)\//.test(file.type) ||
-        /\.(mp4|m4v|mov|mkv|webm|avi|mp3|m4a|flac|ogg|oga|opus|wav|aac|aiff?)$/i.test(file.name))
+    else if (/^(?:(audio|video)\/|image\/(jpeg|png|webp)$)/.test(file.type) ||
+        /\.(jpe?g|png|webp|mp4|m4v|mov|mkv|webm|avi|mp3|m4a|flac|ogg|oga|opus|wav|aac|aiff?)$/i.test(file.name))
       queue.push({file, id:crypto.randomUUID(), offset:0});
-    else report(file, "Choose an audio or video file.");
+    else report(file, "Choose a JPEG, PNG, WebP, audio or video file.");
   }
   if (!panel.matches(":popover-open")) panel.showPopover();
   if (idle) next();

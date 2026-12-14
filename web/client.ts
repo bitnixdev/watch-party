@@ -687,7 +687,7 @@ sources.onsubmit = async event => {
       metadata.textContent = response.status === 400
         ? "Use the HTTPS link to a single public video or post."
         : response.status === 429 ? "Other links are being checked. Try again shortly."
-        : "Could not fetch video details. Check that it plays without signing in and try again.";
+        : "Could not fetch details. Check that the post opens without signing in and try again.";
       return;
     }
     const html = await response.text();

@@ -2,7 +2,7 @@ use super::*;
 
 pub async fn thumbnail(asset: Asset, downloads: bool) -> Result<Vec<u8>> {
     let digest = asset.digest.as_deref().ok_or("not acquired")?;
-    let url = asset.source.download_url();
+    let url = asset.source.download_url().filter(|_| !asset.still);
     // Different posts can use the same video with different cover artwork.
     let dir = Path::new(ROOT).join("artifacts").join(digest);
     let cover_path = dir.join(format!(

@@ -1,3 +1,4 @@
+mod photo;
 mod prefix;
 mod thumbnail;
 pub mod upload;
@@ -19,7 +20,9 @@ use tempfile::TempDir;
 use wait_timeout::ChildExt;
 
 const ROOT: &str = ".watch-party";
-const FORMATS: &str = "mov,matroska,webm,avi,mp3,wav,flac,ogg,aac,aiff";
+const FORMATS: &str =
+    "mov,matroska,webm,avi,mp3,wav,flac,ogg,aac,aiff,jpeg_pipe,png_pipe,webp_pipe";
+const STILL_SECONDS: u64 = 10;
 fn original(digest: &str) -> PathBuf {
     Path::new(ROOT).join("sources").join(digest)
 }
@@ -171,6 +174,9 @@ fn download_command(dir: &Path, audio_first: bool) -> Result<Command> {
 }
 
 pub fn fetch_metadata(url: &str) -> Result<super::Metadata> {
+    if let Some(photo) = photo::resolve(url)? {
+        return Ok(photo.info);
+    }
     let tmp = tempfile::Builder::new()
         .prefix("prepare-")
         .tempdir_in(".watch-party/work")?;
@@ -225,7 +231,7 @@ pub fn run(
                 match &asset.source {
                     Source::Upload => "Original missing. Upload this file again.",
                     Source::Local{..}=>"Cannot read this video. Check the library file and format, then add it again.",
-                    Source::Youtube{..} | Source::Remote{..}=>"Download failed. Check that the video is public, plays without signing in and has a supported format.",
+                    Source::Youtube{..} | Source::Remote{..}=>"Download failed. Check that the post is public, opens without signing in and has a supported format.",
                 }
             })?;
         }
@@ -319,46 +325,51 @@ fn acquire(
                 return Err("Remote downloads disabled".into());
             }
             let url = source.download_url().ok_or("unsupported video URL")?;
-            asset.audio_first |= asset.digest.is_none();
-            let mut startup = prefix::Startup::default();
-            let out = monitor(
-                download_command(tmp.path(), asset.audio_first)?
-                    .args([
-                        "--socket-timeout",
-                        "20",
-                        "--retries",
-                        "2",
-                        "--no-simulate",
-                        "--print",
-                        "after_move:%(title)s",
-                        "--merge-output-format",
-                        "mkv",
-                        "-o",
-                        "video.%(ext)s",
-                        "--",
-                    ])
-                    .arg(url),
-                3600,
-                None,
-                || {
-                    if let Some(tx) = updates {
-                        startup.poll(tmp.path(), asset, tx);
-                    }
-                },
-            )?;
-            sandbox::validate(tmp.path())?;
-            let file = fs::read_dir(tmp.path())?
-                .flatten()
-                .find(|entry| entry.file_name().to_string_lossy().starts_with("video."))
-                .ok_or("no media")?;
-            fs::rename(file.path(), &staged)?;
-            let title = String::from_utf8_lossy(&out)
-                .trim()
-                .chars()
-                .take(150)
-                .collect::<String>();
-            if !title.is_empty() {
-                asset.title = title;
+            if let Some(photo) = photo::resolve(&url)? {
+                photo.download(tmp.path())?;
+                asset.title = photo.info.title;
+            } else {
+                asset.audio_first |= asset.digest.is_none();
+                let mut startup = prefix::Startup::default();
+                let out = monitor(
+                    download_command(tmp.path(), asset.audio_first)?
+                        .args([
+                            "--socket-timeout",
+                            "20",
+                            "--retries",
+                            "2",
+                            "--no-simulate",
+                            "--print",
+                            "after_move:%(title)s",
+                            "--merge-output-format",
+                            "mkv",
+                            "-o",
+                            "video.%(ext)s",
+                            "--",
+                        ])
+                        .arg(url),
+                    3600,
+                    None,
+                    || {
+                        if let Some(tx) = updates {
+                            startup.poll(tmp.path(), asset, tx);
+                        }
+                    },
+                )?;
+                sandbox::validate(tmp.path())?;
+                let file = fs::read_dir(tmp.path())?
+                    .flatten()
+                    .find(|entry| entry.file_name().to_string_lossy().starts_with("video."))
+                    .ok_or("no media")?;
+                fs::rename(file.path(), &staged)?;
+                let title = String::from_utf8_lossy(&out)
+                    .trim()
+                    .chars()
+                    .take(150)
+                    .collect::<String>();
+                if !title.is_empty() {
+                    asset.title = title;
+                }
             }
         }
     }
@@ -397,7 +408,7 @@ fn probe(asset: &mut Asset, staged: &Path, timeout: u64) -> Result<serde_json::V
                 "-format_whitelist",
                 FORMATS,
                 "-show_entries",
-                "stream=codec_type,width,height,duration,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:format=duration",
+                "stream=codec_type,width,height,duration,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:format=format_name,duration",
                 "-of",
                 "json",
             ])
@@ -430,6 +441,15 @@ fn probe(asset: &mut Asset, staged: &Path, timeout: u64) -> Result<serde_json::V
         if video["side_data_list"][0]["rotation"].as_i64().unwrap_or(0) % 180 != 0 {
             std::mem::swap(&mut asset.width, &mut asset.height);
         }
+    }
+    asset.still = matches!(
+        probe["format"]["format_name"].as_str(),
+        Some("jpeg_pipe" | "png_pipe" | "webp_pipe")
+    );
+    if asset.still && video.is_some() {
+        asset.duration = STILL_SECONDS * 1000;
+        asset.fps = 5.;
+        return Ok(probe);
     }
     let duration = video.or(audio).ok_or("no media")?["duration"]
         .as_str()
@@ -477,7 +497,17 @@ fn input(asset: &Asset, dir: &Path, start_ms: u64, vaapi: Option<Vaapi>) -> Resu
         "-threads",
         "2",
     ]);
-    if start_ms != 0 {
+    if asset.still {
+        // Bound the input too: preview generation reads until EOF.
+        cmd.args([
+            "-loop",
+            "1",
+            "-framerate",
+            "5",
+            "-t",
+            &STILL_SECONDS.to_string(),
+        ]);
+    } else if start_ms != 0 {
         cmd.args(["-ss", &(start_ms as f64 / 1000.).to_string()]);
     }
     cmd.args([

@@ -177,6 +177,10 @@ fn public_video(url: &url::Url) -> Option<(&'static str, String)> {
             "x.com" | "twitter.com" | "mobile.twitter.com" | "mobile.x.com",
             [_, "status" | "statuses", id] | ["i", "web", "status", id],
         ) if number(id) => ("X", format!("x.com/i/status/{id}")),
+        (
+            "x.com" | "twitter.com" | "mobile.twitter.com" | "mobile.x.com",
+            [_, "status", id, "photo", index @ ("1" | "2" | "3" | "4")],
+        ) if number(id) => ("X", format!("x.com/i/status/{id}/photo/{index}")),
         ("x.com" | "twitter.com", [_, "status", id, "video", index])
             if number(id) && number(index) =>
         {
@@ -287,6 +291,10 @@ fn public_video_links_are_canonical_and_stable_across_restarts() {
         (
             "mobile.twitter.com/alice/status/123?s=20",
             "x.com/i/status/123",
+        ),
+        (
+            "twitter.com/alice/status/123/photo/2?s=20",
+            "x.com/i/status/123/photo/2",
         ),
         ("x.com/i/web/status/123", "x.com/i/status/123"),
         (
