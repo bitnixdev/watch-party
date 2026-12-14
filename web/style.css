@@ -344,36 +344,59 @@ body:has(#picker[open]) { overflow: hidden; }
   main { grid-template-rows: minmax(0, 1fr); }
   #playlist { grid-area: 1 / 1; justify-self: end; z-index: 2; max-width: 100%; }
   footer {
-    --size: 44px; --rail: 36px;
-    grid-area: 1 / 2; width: 228px; padding: 6px 56px 6px 12px;
-    grid-template: auto / repeat(3, minmax(0, 1fr));
-    gap: 4px; place-content: safe center; justify-items: center; overflow-y: auto;
+    --size: min(44px, 16dvh); --rail: min(36px, 16dvh);
+    --panel: 144px;
+    grid-area: 1 / 2; padding: 0; gap: 0; justify-items: center;
+    grid-template: repeat(6, minmax(0, 1fr)) / repeat(3, calc(var(--panel) / 3)) 48px;
+    grid-template-areas:
+      ".      .      .      quality"
+      "title  title  title  play"
+      "time   time   time   mute"
+      "seek   seek   seek   draw"
+      "skip   queue  full   viewers"
+      ".      .      .      toggle";
   }
   .bar { display: contents; }
-  /* Keep both buttons within reach even if the other controls need to scroll. */
-  .bar .play, #toggle-controls {
-    display: grid; position: fixed; right: 6px; top: calc(50% - 48px);
+  .bar button.play, .bar button.play:hover:not(:disabled) {
+    grid-area: play; background: transparent; color: var(--accent);
   }
-  #toggle-controls { top: calc(50% + 4px); }
+  #mute { grid-area: mute; }
+  #draw { grid-area: draw; }
+  #viewer-count { grid-area: viewers; min-height: var(--size); min-width: 44px; padding: 0; justify-content: center; }
+  #viewer-count svg { width: 22px; height: 22px; }
+  #toggle-controls { grid-area: toggle; display: grid; }
   #toggle-controls[aria-expanded=true] svg { transform: rotate(180deg); }
-  .now-playing, #notice, #seek, time, #quality { grid-column: 1 / -1; }
-  .now-playing, #notice {
-    position: static; width: 100%; margin: 0; text-align: center; order: -2;
+  #quality {
+    grid-area: quality; display: grid; place-content: center; justify-items: center; gap: 3px;
+    width: 44px; height: var(--size); margin: 0; padding: 0; background: transparent; font-size: 0;
   }
-  #seek { height: var(--size); }
-  time { order: -1; }
-  #viewer-count { min-height: var(--size); min-width: var(--size); justify-content: center; }
-  #quality { order: 1; margin: 0; width: 100%; height: var(--size); }
-  #preview { position: fixed; left: auto; right: 236px; bottom: 50%; transform: translateY(50%); }
-  #settings, #qualities { right: 56px; bottom: 8px; max-width: calc(100vw - 64px); max-height: calc(100dvh - 16px); }
+  #quality::before { content: attr(data-resolution); font-size: 11px; line-height: 1; }
+  #quality::after {
+    width: 18px; height: 13px; margin: 0; border: 0; transform: none;
+    background: linear-gradient(to right, var(--accent) var(--level), #52616b var(--level));
+    clip-path: polygon(0 100%, 0 75%, 17% 75%, 17% 100%, 28% 100%, 28% 50%, 45% 50%, 45% 100%,
+      56% 100%, 56% 25%, 73% 25%, 73% 100%, 83% 100%, 83% 0, 100% 0, 100% 100%);
+  }
+
+  .now-playing, #notice {
+    grid-area: title; position: static; width: calc(100% - 12px); margin: 0; text-align: center;
+  }
+  time { grid-area: time; }
+  #seek { grid-area: seek; width: calc(100% - 16px); height: var(--size); }
+  #skip { grid-area: skip; }
+  #toggle-queue { grid-area: queue; }
+  #fullscreen { grid-area: full; }
+  #preview { position: fixed; left: auto; right: calc(var(--panel) + 56px); bottom: 50%; transform: translateY(50%); }
+  #settings, #qualities { right: 48px; bottom: 8px; max-width: calc(100vw - 56px); max-height: calc(100dvh - 16px); }
 
   footer:has(#toggle-controls[aria-expanded=false]) {
-    width: 56px; padding: 0;
-    & :is(#seek, time, #viewer-count, #status, .bar button:not(.play, #toggle-controls)) { display: none; }
+    --panel: 0px;
+    & :is(#seek, time, #status, #skip, #toggle-queue, #fullscreen) { display: none; }
     & :is(.now-playing, #notice) {
       position: fixed; bottom: 8px; left: 8px; top: auto; width: auto; max-width: calc(100vw - 72px);
-      background: #0b1014; pointer-events: none;
+      pointer-events: none;
     }
+    & #notice { background: #0b1014; }
   }
 }
 @media (prefers-reduced-motion: reduce) { footer { transition: none; } }

@@ -124,6 +124,21 @@ try {
         rect.height !== innerHeight) throw new Error("Video must fill the space beside the controls");
     return rect.width;
   });
+  const railPositions = () => slow.evaluate(() =>
+    ["#quality", ".play", "#mute", "#draw", "#viewer-count", "#toggle-controls"].map(selector => {
+      const {x,y,width,height} = document.querySelector(selector)!.getBoundingClientRect();
+      return {x,y,width,height};
+    }));
+  assert(await slow.locator(".now-playing").evaluate(e => getComputedStyle(e).backgroundColor === "rgba(0, 0, 0, 0)"));
+  assert(await slow.locator(":is(.play,#mute,#draw,#viewer-count) svg").evaluateAll(icons =>
+    icons.every(icon => icon.clientWidth === 22 && icon.clientHeight === 22)));
+  const buttons = await railPositions();
+  for (const [i,button] of buttons.entries()) {
+    assert(button.width >= 44 && button.height >= 44 && button.x + button.width/2 === buttons[0].x + buttons[0].width/2);
+    assert(button.y >= (i ? buttons[i-1].y + buttons[i-1].height : 0) && button.y + button.height <= 390);
+  }
+  assert.equal(await slow.getAttribute("#quality","data-resolution"),
+    await slow.locator("video").evaluate(v => (v as HTMLVideoElement).videoHeight + "p"));
   const collapsed = await pictureWidth();
   assert(collapsed > 760);
   assert(await slow.isHidden("#seek"));
@@ -131,6 +146,7 @@ try {
   assert.equal(await rail.getAttribute("aria-expanded"),"true");
   assert(await slow.isVisible("#seek"));
   assert(await pictureWidth() < collapsed);
+  assert.deepEqual(await railPositions(),buttons);
   await slow.tap("#fullscreen");
   await slow.waitForSelector('#fullscreen[aria-pressed="true"]');
   assert(await slow.evaluate(()=>document.fullscreenElement === document.documentElement));
@@ -166,8 +182,8 @@ try {
   await slow.tap("video");
   assert(await slow.evaluate(() => document.querySelector("video")!.clientHeight < innerHeight));
   await slow.setViewportSize({width:844,height:390});
-  await rail.tap();
   await chooseQuality(slow,"audio");
+  assert.equal(await slow.getAttribute("#quality","data-resolution"),"Audio");
   await playing(slow,true);
   const audioMaster=a.requests.findLast(p=>p.endsWith("master.m3u8"))!;
   check(a.requests.filter(p=>p.startsWith(audioMaster.slice(0,audioMaster.lastIndexOf("/")+1))),0);

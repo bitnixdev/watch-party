@@ -18,7 +18,7 @@ From a checkout, use `nix run . -- demo`. The first build generates a timestampe
 2. In one window, click **Play** to start the room.
 3. Click **Play** in the other window a few seconds later to catch up with sound. Compare the timecodes, seek in either window, or change quality in just one.
 
-On phones in landscape, **Play/Pause** stays on the right. Tap the arrow below it to show or hide the timeline and other controls. The video stays centered in the remaining space.
+On phones in landscape, video quality, **Play/Pause**, sound, drawing and viewer count stay on the right. Tap the arrow at the bottom to show or hide the timeline and other controls. The video stays centered in the remaining space.
 
 On taller screens the controls sit below the video and dim during playback. On touchscreens, they hide after a few seconds if the video can fill the screen height. Tap the video to bring them back. Pausing from either device also restores them.
 

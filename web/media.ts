@@ -30,6 +30,10 @@ export class Delivery {
         if (selected) {
           select.textContent = label.textContent;
           select.ariaLabel = "Video quality: " + label.textContent;
+          const height = select.value === "audio" ? 0 : video.videoHeight || Number(select.value);
+          select.dataset.resolution = height ? height + "p" : select.value === "audio" ? "Audio" : "Auto";
+          const bars = height >= 720 ? 4 : height >= 480 ? 3 : height >= 360 ? 2 : height ? 1 : 0;
+          select.style.setProperty("--level", bars * 25 + "%");
         }
       }
     };
